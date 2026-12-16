@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1350">
+  <rect width="1080" height="1350" fill="#FFFBEB"/>
+  <text x="100" y="220" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="700" fill="#B45309">COMPARATIVO RÁPIDO</text>
+  <rect x="100" y="310" width="880" height="230" rx="30" fill="#FEF3C7"/>
+  <text x="148" y="405" font-family="Segoe UI, Arial, sans-serif" font-size="46" font-weight="800" fill="#78350F">V60</text>
+  <text x="148" y="475" font-family="Segoe UI, Arial, sans-serif" font-size="32" fill="#92400E">Bebida limpa, aromática e com acidez equilibrada.</text>
+  <rect x="100" y="600" width="880" height="230" rx="30" fill="#FDE68A"/>
+  <text x="148" y="695" font-family="Segoe UI, Arial, sans-serif" font-size="46" font-weight="800" fill="#78350F">Prensa Francesa</text>
+  <text x="148" y="765" font-family="Segoe UI, Arial, sans-serif" font-size="32" fill="#92400E">Corpo intenso, óleos preservados e sabor marcante.</text>
+  <text x="980" y="1200" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="700" fill="#B45309">02 / 02</text>
+</svg>

@@ -1,0 +1,9 @@
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+</IfModule>
+
+# Impede acesso HTTP direto a pastas internas de desenvolvimento e dados
+RedirectMatch 403 ^/postagens/(node_modules|src|data|database)/.*$

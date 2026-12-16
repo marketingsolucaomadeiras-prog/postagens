@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080">
+  <defs>
+    <linearGradient id="a1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#065F46"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="1080" fill="url(#a1)"/>
+  <circle cx="540" cy="540" r="370" fill="#FFFFFF" fill-opacity="0.08"/>
+  <text x="540" y="340" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="4" fill="#A7F3D0">AURA WELLNESS • SEMANA LEVE</text>
+  <text x="540" y="485" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="78" font-weight="800" fill="#FFFFFF">15 minutos</text>
+  <text x="540" y="585" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="78" font-weight="800" fill="#D1FAE5">sem telas</text>
+  <text x="540" y="685" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" fill="#ECFDF5">Comece a manhã com mais foco e tranquilidade 🌿</text>
+</svg>

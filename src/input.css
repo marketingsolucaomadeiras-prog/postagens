@@ -1,0 +1,264 @@
+@import "tailwindcss";
+
+/* Ativa variante dark baseada na classe .dark no elemento <html> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Caminhos escaneados automaticamente pelo Tailwind CSS v4 */
+@source "../**/*.php";
+@source "../assets/js/**/*.js";
+
+/* ==========================================================================
+   Tokens de Tema (Claro e Escuro) — Minimalismo + Brutalismo Sutil + Construtivismo
+   ========================================================================== */
+:root {
+    --fundo: #F8F7F4;
+    --superficie: #FFFFFF;
+    --superficie-sutil: #F1EFE9;
+    --texto: #111111;
+    --texto-sec: #525252;
+    --texto-suave: #737373;
+    --linha: rgba(17, 17, 17, 0.14);
+    --linha-forte: rgba(17, 17, 17, 0.28);
+    --acento: #D92B2B;
+    --inv-bg: #111111;
+    --inv-txt: #FFFFFF;
+}
+
+.dark {
+    --fundo: #0D0D0D;
+    --superficie: #151515;
+    --superficie-sutil: #1D1D1D;
+    --texto: #F2F1ED;
+    --texto-sec: #A8A8A8;
+    --texto-suave: #767676;
+    --linha: rgba(242, 241, 237, 0.13);
+    --linha-forte: rgba(242, 241, 237, 0.28);
+    --acento: #EF4444;
+    --inv-bg: #F2F1ED;
+    --inv-txt: #111111;
+}
+
+@layer base {
+    html, body {
+        font-family: "Inter", "Helvetica Neue", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+        background-color: var(--fundo);
+        color: var(--texto);
+        -webkit-font-smoothing: antialiased;
+        transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .num-tabular {
+        font-variant-numeric: tabular-nums;
+    }
+
+    ::-webkit-scrollbar {
+        width: 5px;
+        height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+        background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+        background: var(--linha-forte);
+    }
+}
+
+/* ==========================================================================
+   Superfícies, Botões e Campos Adaptativos (Modo Claro e Escuro)
+   Registrados com @utility para suportar hover:, sm:, lg:, xl: no Tailwind v4
+   ========================================================================== */
+@utility sup-base {
+    background-color: var(--fundo);
+}
+
+@utility sup-card {
+    background-color: var(--superficie);
+}
+
+@utility sup-sutil {
+    background-color: var(--superficie-sutil);
+}
+
+@utility borda-fina {
+    border-color: var(--linha);
+}
+
+@utility borda-media {
+    border-color: var(--linha-forte);
+}
+
+@utility texto-principal {
+    color: var(--texto);
+}
+
+@utility texto-sec {
+    color: var(--texto-sec);
+}
+
+@utility texto-suave {
+    color: var(--texto-suave);
+}
+
+.btn-primario {
+    background-color: var(--inv-bg);
+    color: var(--inv-txt);
+    border: 1px solid var(--inv-bg);
+    transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+.btn-primario:hover:not(:disabled) {
+    background-color: var(--acento);
+    border-color: var(--acento);
+    color: #FFFFFF;
+}
+
+.btn-contorno {
+    background-color: transparent;
+    color: var(--texto);
+    border: 1px solid var(--linha-forte);
+    transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+.btn-contorno:hover:not(:disabled) {
+    border-color: var(--inv-bg);
+    background-color: var(--inv-bg);
+    color: var(--inv-txt);
+}
+
+.btn-sutil {
+    background-color: var(--superficie);
+    color: var(--texto);
+    border: 1px solid var(--linha);
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.btn-sutil:hover:not(:disabled) {
+    border-color: var(--linha-forte);
+    background-color: var(--superficie-sutil);
+}
+
+.campo-editorial {
+    border: 1px solid var(--linha-forte);
+    background-color: var(--superficie);
+    color: var(--texto);
+    outline: none;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.campo-editorial:focus {
+    border-color: var(--texto);
+}
+
+/* ==========================================================================
+   Mockup do Smartphone (Instagram) — Moldura Fixa + Transição Suave de Slides
+   ========================================================================== */
+.celular-moldura {
+    width: 300px;
+    height: 604px;
+    flex-shrink: 0;
+    background: #111111;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 38px;
+    padding: 9px;
+    box-shadow: 0 20px 44px -20px rgba(0, 0, 0, 0.45);
+    display: flex;
+}
+
+.celular-tela {
+    width: 100%;
+    height: 100%;
+    background: var(--superficie);
+    color: var(--texto);
+    border-radius: 30px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.celular-feed-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+}
+
+.ig-anel-story {
+    background: linear-gradient(45deg, #f58529 0%, #dd2a7b 45%, #8134af 75%, #515bd4 100%);
+    padding: 2px;
+    border-radius: 9999px;
+}
+
+/* Palco da mídia com altura controlada e transição fluida entre proporções */
+.ig-palco-midia {
+    position: relative;
+    width: 100%;
+    height: 352px;
+    max-height: 360px;
+    min-height: 150px;
+    background: var(--superficie-sutil);
+    overflow: hidden;
+    transition: height 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Trilho horizontal GPU-acelerado: desliza suavemente sem piscar ou recarregar imagens */
+.ig-trilho-slides {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+}
+
+.ig-slide-item {
+    flex: 0 0 100%;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.ig-slide-item img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+    transition: opacity 220ms ease;
+}
+
+.ig-hashtag {
+    color: #00376B;
+}
+.dark .ig-hashtag {
+    color: #93C5FD;
+}
+
+/* Reordenação de miniaturas */
+.miniatura-arrastavel.arrastando {
+    opacity: 0.4;
+}
+.miniatura-arrastavel.alvo-soltura {
+    outline: 2px dashed var(--acento);
+    outline-offset: 2px;
+}
+
+.ocultar-scroll {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+.ocultar-scroll::-webkit-scrollbar {
+    display: none;
+}
+
+@keyframes surgirToast {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.toast-animado {
+    animation: surgirToast 0.18s ease-out forwards;
+}

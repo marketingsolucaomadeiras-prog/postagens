@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080">
+  <rect width="1080" height="1080" fill="#1E293B"/>
+  <rect x="80" y="80" width="920" height="920" rx="40" fill="none" stroke="#60A5FA" stroke-width="6" stroke-dasharray="18 14"/>
+  <text x="540" y="390" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="700" letter-spacing="4" fill="#93C5FD">BASTIDORES DO ESTÚDIO</text>
+  <text x="540" y="520" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="80" font-weight="800" fill="#FFFFFF">Como nasce um</text>
+  <text x="540" y="615" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="80" font-weight="800" fill="#60A5FA">projeto autoral</text>
+  <text x="540" y="750" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="32" fill="#CBD5E1">Post Estático • Campanha Lumbrella</text>
+</svg>

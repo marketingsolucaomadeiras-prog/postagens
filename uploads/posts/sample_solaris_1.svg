@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1350">
+  <defs>
+    <linearGradient id="c1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#78350F"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="1350" fill="url(#c1)"/>
+  <circle cx="880" cy="1080" r="280" fill="#FEF3C7" fill-opacity="0.12"/>
+  <text x="100" y="210" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="4" fill="#FDE68A">SOLARIS CAFÉ • GUIA</text>
+  <text x="100" y="540" font-family="Segoe UI, Arial, sans-serif" font-size="92" font-weight="800" fill="#FFFFFF">Métodos de</text>
+  <text x="100" y="650" font-family="Segoe UI, Arial, sans-serif" font-size="92" font-weight="800" fill="#FEF3C7">Extração ☕</text>
+  <text x="100" y="770" font-family="Segoe UI, Arial, sans-serif" font-size="36" fill="#FFFBEB">Descubra o preparo ideal para o seu paladar.</text>
+  <text x="980" y="1200" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="700" fill="#FDE68A">01 / 02</text>
+</svg>

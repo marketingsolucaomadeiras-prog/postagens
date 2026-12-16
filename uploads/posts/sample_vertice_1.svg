@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080">
+  <defs>
+    <linearGradient id="v1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3B0764"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="1080" fill="url(#v1)"/>
+  <text x="100" y="200" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="4" fill="#DDD6FE">VÉRTICE TECH</text>
+  <text x="100" y="420" font-family="Segoe UI, Arial, sans-serif" font-size="84" font-weight="800" fill="#FFFFFF">5 Automações</text>
+  <text x="100" y="520" font-family="Segoe UI, Arial, sans-serif" font-size="84" font-weight="800" fill="#C4B5FD">para economizar</text>
+  <text x="100" y="620" font-family="Segoe UI, Arial, sans-serif" font-size="84" font-weight="800" fill="#FFFFFF">10h / semana</text>
+  <rect x="100" y="760" width="440" height="76" rx="38" fill="#FFFFFF"/>
+  <text x="320" y="810" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800" fill="#5B21B6">COMENTE "AUTOMAÇÃO"</text>
+</svg>

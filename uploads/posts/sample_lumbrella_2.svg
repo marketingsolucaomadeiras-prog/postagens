@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1350">
+  <rect width="1080" height="1350" fill="#EFF6FF"/>
+  <rect x="76" y="90" width="928" height="1170" rx="48" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="4"/>
+  <text x="144" y="250" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="3" fill="#2563EB">PILARES DA COLEÇÃO</text>
+  <text x="144" y="400" font-family="Segoe UI, Arial, sans-serif" font-size="74" font-weight="800" fill="#0F172A">01. Materiais</text>
+  <text x="144" y="490" font-family="Segoe UI, Arial, sans-serif" font-size="74" font-weight="800" fill="#0F172A">Naturais</text>
+  <text x="144" y="610" font-family="Segoe UI, Arial, sans-serif" font-size="36" fill="#475569">Texturas orgânicas selecionadas com</text>
+  <text x="144" y="665" font-family="Segoe UI, Arial, sans-serif" font-size="36" fill="#475569">acabamento manual e alta durabilidade.</text>
+  <rect x="144" y="840" width="792" height="200" rx="30" fill="#DBEAFE"/>
+  <text x="190" y="925" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#1E40AF">✦ Leveza visual em cada detalhe</text>
+  <text x="190" y="985" font-family="Segoe UI, Arial, sans-serif" font-size="28" fill="#1D4ED8">Lumbrella Studio • Campanha Lumbrella</text>
+  <text x="936" y="1190" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="600" fill="#64748B">02 / 03</text>
+</svg>
