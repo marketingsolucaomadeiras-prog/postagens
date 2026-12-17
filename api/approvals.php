@@ -95,13 +95,14 @@ try {
             $labelPart = 'Imagem(ns)';
         }
 
-        // Calcula novo status geral automaticamente
+        // Calcula novo status geral automaticamente:
+        // Quando Copy e Arte estão aprovadas, libera diretamente como "A Agendar"
         if ($copyStatus === 'alteracao_solicitada' || $imageStatus === 'alteracao_solicitada') {
             $newStatus = 'ajustes';
         } elseif ($copyStatus === 'aprovado' && $imageStatus === 'aprovado') {
-            $newStatus = ($post['status'] === 'planejado' || $post['status'] === 'publicado')
+            $newStatus = in_array($post['status'], ['agendado', 'planejado', 'publicado'], true)
                 ? $post['status']
-                : 'aprovado';
+                : 'a_agendar';
         } else {
             $newStatus = 'aguardando_aprovacao';
         }
@@ -145,7 +146,7 @@ try {
     if ($action === 'approve_all') {
         $markPlanned = !empty($data['mark_planned']);
         $note = trim((string) ($data['feedback'] ?? ''));
-        $newStatus = $markPlanned ? 'planejado' : 'aprovado';
+        $newStatus = $markPlanned ? 'a_agendar' : 'aprovado';
 
         $now = date('Y-m-d H:i:s');
         $pdo->prepare("
@@ -161,7 +162,7 @@ try {
         ")->execute([$note, $note, $note, $note, $newStatus, $user['id'], $now, $postId]);
 
         $msg = $markPlanned
-            ? 'Copy e Imagens aprovadas! Post marcado como Planejado.'
+            ? 'Copy e Imagens aprovadas! Post liberado em "A Agendar".'
             : 'Copy e Imagens aprovadas!';
         if ($note !== '') {
             $msg .= ' Nota: ' . $note;
@@ -178,7 +179,7 @@ try {
 
     if ($action === 'set_status') {
         $newStatus = trim((string) ($data['status'] ?? ''));
-        $allowed = ['idealizacao', 'aguardando_aprovacao', 'ajustes', 'aprovado', 'planejado', 'publicado'];
+        $allowed = ['idealizacao', 'aguardando_aprovacao', 'ajustes', 'aprovado', 'a_agendar', 'agendado', 'planejado', 'publicado'];
         if (!in_array($newStatus, $allowed, true)) {
             jsonResponse(['ok' => false, 'error' => 'Status inválido.'], 400);
         }

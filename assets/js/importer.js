@@ -122,5 +122,53 @@ window.CsvImporter = (function () {
         }
     }
 
-    return { preview, commit };
+    /** Envia o CSV e grava diretamente todas as linhas válidas no banco de dados. */
+    async function importDirect() {
+        const campoArquivo = document.getElementById('csvFileInput');
+        if (!campoArquivo || !campoArquivo.files || !campoArquivo.files.length) {
+            App.toast('Selecione um arquivo .csv primeiro.', 'erro');
+            return;
+        }
+
+        const btn = document.getElementById('btnDirectImportCsv');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Importando...';
+        }
+
+        const fd = new FormData();
+        fd.append('csrf_token', cfg().csrfToken);
+        fd.append('mode', 'direct');
+        fd.append('csv_file', campoArquivo.files[0]);
+        fd.append('default_company_id', document.getElementById('csvDefaultCompany')?.value || '0');
+        fd.append('default_month', document.getElementById('csvDefaultMonth')?.value || '');
+
+        try {
+            const res = await fetch(`${base()}/api/import_csv.php`, { method: 'POST', body: fd });
+            const data = await res.json();
+            if (!data.ok) {
+                App.toast(data.error || 'Erro ao importar CSV.', 'erro');
+                return;
+            }
+            App.toast(data.message || 'Posts gravados no banco!', 'sucesso');
+            document.getElementById('csvResultAlert').innerHTML = `
+                <div class="mb-5 border-l-2 border-emerald-700 sup-card px-4 py-3 text-sm">
+                    <strong>Importação concluída:</strong> ${data.created} post(s) adicionado(s) ao banco de dados.
+                    ${data.skipped ? `(${data.skipped} linha(s) ignorada(s) por falta de título ou empresa). ` : ''}
+                    Acesse o Dashboard ou o Planner da empresa nas abas acima para conferir.
+                </div>
+            `;
+            document.getElementById('csvPreviewPanel').classList.add('hidden');
+            campoArquivo.value = '';
+        } catch (err) {
+            App.toast('Falha ao conectar ao servidor.', 'erro');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Importar Direto p/ Banco';
+            }
+        }
+    }
+
+    return { preview, commit, importDirect };
 })();

@@ -238,6 +238,9 @@ window.PostModal = (function () {
         if (cNote) cNote.value = '';
         if (iNote) iNote.value = '';
 
+        // Renderiza o estado da Programação Oficial (liberada após Copy + Arte aprovadas)
+        renderizarProgramacaoOficial(post);
+
         // Histórico de comentários
         const lista = document.getElementById('postCommentsList');
         const comentarios = post.comments || [];
@@ -817,6 +820,176 @@ window.PostModal = (function () {
         if (ok && input) input.value = '';
     }
 
+    /**
+     * Controla a seção de Programação Oficial nas Redes (Instagram, Facebook e LinkedIn).
+     * Só libera a interação quando Copy e Arte estiverem ambas com status "aprovado".
+     */
+    function renderizarProgramacaoOficial(post) {
+        const badge = document.getElementById('officialPublishBadge');
+        const boxBloq = document.getElementById('officialPublishLocked');
+        const boxLib = document.getElementById('officialPublishUnlocked');
+        if (!badge || !boxBloq || !boxLib) return;
+
+        const copyOk = post.copy_status === 'aprovado';
+        const imgOk = post.image_status === 'aprovado';
+        const liberado = copyOk && imgOk;
+
+        const gateCopy = document.getElementById('gateCopyStatus');
+        const gateImg = document.getElementById('gateImgStatus');
+        if (gateCopy) {
+            gateCopy.innerHTML = copyOk
+                ? '<span class="text-emerald-600 dark:text-emerald-400">●</span> Copy aprovada'
+                : '<span class="texto-suave">○</span> Copy pendente';
+        }
+        if (gateImg) {
+            gateImg.innerHTML = imgOk
+                ? '<span class="text-emerald-600 dark:text-emerald-400">●</span> Arte aprovada'
+                : '<span class="texto-suave">○</span> Arte pendente';
+        }
+
+        boxBloq.classList.toggle('hidden', liberado);
+        boxLib.classList.toggle('hidden', !liberado);
+
+        if (!liberado) {
+            badge.textContent = 'Aguardando Aprovações';
+            badge.className = 'inline-flex border borda-fina sup-sutil px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] texto-suave';
+            return;
+        }
+
+        const targets = post.publish_targets_parsed || {};
+        const mapaRedes = [
+            { key: 'instagram', checkId: 'netCheckInstagram', statusId: 'netStatusInstagram' },
+            { key: 'facebook', checkId: 'netCheckFacebook', statusId: 'netStatusFacebook' },
+            { key: 'linkedin', checkId: 'netCheckLinkedin', statusId: 'netStatusLinkedin' },
+        ];
+
+        let totalProgramadas = 0;
+        mapaRedes.forEach(r => {
+            const info = targets[r.key] || {};
+            const programada = Boolean(info.enabled);
+            if (programada) totalProgramadas++;
+
+            const chk = document.getElementById(r.checkId);
+            const stEl = document.getElementById(r.statusId);
+            if (chk) {
+                // Se nenhuma rede foi programada ainda, deixa Instagram pré-marcado por conveniência
+                chk.checked = post.official_scheduled_at ? programada : (r.key === 'instagram');
+            }
+            if (stEl) {
+                if (programada) {
+                    stEl.textContent = info.status === 'integrado' ? 'Agendado na API' : 'Programado';
+                    stEl.className = 'font-semibold text-emerald-700 dark:text-emerald-400';
+                } else {
+                    stEl.textContent = 'Disponível';
+                    stEl.className = 'font-semibold texto-suave';
+                }
+            }
+        });
+
+        const temAgendamento = Boolean(post.official_scheduled_at) && totalProgramadas > 0;
+        if (temAgendamento) {
+            badge.textContent = `Programado (${totalProgramadas} rede${totalProgramadas === 1 ? '' : 's'})`;
+            badge.className = 'inline-flex border border-emerald-700/30 bg-emerald-50 text-emerald-900 dark:border-emerald-400/30 dark:bg-emerald-950/60 dark:text-emerald-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]';
+        } else {
+            badge.textContent = 'Liberado';
+            badge.className = 'inline-flex border border-blue-700/30 bg-blue-50 text-blue-900 dark:border-blue-400/30 dark:bg-blue-950/60 dark:text-blue-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]';
+        }
+
+        const dateInfo = document.getElementById('officialPublishDateInfo');
+        const btnConfirm = document.getElementById('btnConfirmOfficialPublish');
+        const btnCancel = document.getElementById('btnCancelOfficialPublish');
+
+        if (dateInfo) {
+            if (!post.scheduled_at) {
+                dateInfo.innerHTML = '<span class="font-semibold text-[#D92B2B]">Defina data e hora do post antes de programar oficialmente.</span>';
+            } else if (temAgendamento) {
+                dateInfo.innerHTML = `Programado para <strong class="num-tabular texto-principal">${App.escapeHtml(App.formatDateBr(post.scheduled_at))}</strong>`;
+            } else {
+                dateInfo.innerHTML = `Agendamento previsto: <strong class="num-tabular texto-principal">${App.escapeHtml(App.formatDateBr(post.scheduled_at))}</strong>`;
+            }
+        }
+
+        if (btnConfirm) {
+            btnConfirm.disabled = !post.scheduled_at;
+        }
+        if (btnCancel) {
+            btnCancel.classList.toggle('hidden', !temAgendamento);
+        }
+    }
+
+    /** Atualiza visual de seleção quando o usuário marca/desmarca redes. */
+    function atualizarSelecaoRedes() {
+        const redes = ['Instagram', 'Facebook', 'Linkedin'];
+        const algumaMarcada = redes.some(r => document.getElementById(`netCheck${r}`)?.checked);
+        const btn = document.getElementById('btnConfirmOfficialPublish');
+        if (btn && postAtual && postAtual.scheduled_at) {
+            btn.disabled = !algumaMarcada;
+        }
+    }
+
+    /** Registra a programação oficial nas redes selecionadas via api/schedule_publish.php. */
+    async function scheduleOfficialPublish() {
+        if (!postAtual) return;
+        const redes = [];
+        if (document.getElementById('netCheckInstagram')?.checked) redes.push('instagram');
+        if (document.getElementById('netCheckFacebook')?.checked) redes.push('facebook');
+        if (document.getElementById('netCheckLinkedin')?.checked) redes.push('linkedin');
+
+        if (!redes.length) {
+            App.toast('Selecione pelo menos uma rede social.', 'erro');
+            return;
+        }
+
+        try {
+            const res = await fetch(`${base()}/api/schedule_publish.php`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    csrf_token: cfg().csrfToken,
+                    action: 'schedule',
+                    post_id: postAtual.id,
+                    networks: redes,
+                }),
+            });
+            const data = await res.json();
+            if (!data.ok) {
+                App.toast(data.error || 'Não foi possível programar a publicação.', 'erro');
+                return;
+            }
+            App.toast(data.message || 'Programação oficial registrada!', 'sucesso');
+            if (data.post) preencherPostExistente(data.post);
+            atualizarTelaFundo();
+        } catch (err) {
+            App.toast('Falha ao conectar ao servidor.', 'erro');
+        }
+    }
+
+    /** Cancela a programação oficial salva no post. */
+    async function cancelOfficialSchedule() {
+        if (!postAtual || !confirm('Deseja cancelar a programação oficial deste post?')) return;
+        try {
+            const res = await fetch(`${base()}/api/schedule_publish.php`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    csrf_token: cfg().csrfToken,
+                    action: 'cancel',
+                    post_id: postAtual.id,
+                }),
+            });
+            const data = await res.json();
+            if (!data.ok) {
+                App.toast(data.error || 'Erro ao cancelar programação.', 'erro');
+                return;
+            }
+            App.toast(data.message || 'Programação cancelada.', 'sucesso');
+            if (data.post) preencherPostExistente(data.post);
+            atualizarTelaFundo();
+        } catch (err) {
+            App.toast('Falha ao conectar ao servidor.', 'erro');
+        }
+    }
+
     async function enviarRequisicaoAprovacao(payload) {
         try {
             const res = await fetch(`${base()}/api/approvals.php`, {
@@ -929,6 +1102,9 @@ window.PostModal = (function () {
         approveAll,
         changeStatus,
         sendComment,
+        atualizarSelecaoRedes,
+        scheduleOfficialPublish,
+        cancelOfficialSchedule,
     };
 })();
 
@@ -953,10 +1129,14 @@ window.PlannerBoard = (function () {
         mes: new Date().getMonth() + 1,
         inicioSemana: null,
         filtroStatus: 'all',
+        filtroAprovacao: 'all',
+        filtroTipo: 'all',
         filtroCampanha: '',
+        filtroBusca: '',
         posts: [],
         contagemMensal: {},
     };
+    let timerFiltro = null;
 
     const pad2 = n => String(n).padStart(2, '0');
     const paraIso = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -1009,6 +1189,21 @@ window.PlannerBoard = (function () {
                 const fim = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate() + 6);
                 periodoEl.textContent = `${pad2(ini.getDate())}/${pad2(ini.getMonth() + 1)} – ${pad2(fim.getDate())}/${pad2(fim.getMonth() + 1)}/${fim.getFullYear()}`;
             }
+        }
+
+        // Mantém os links de exportação sincronizados com o mês e ano selecionados no Planner
+        const base = (window.APP_CONFIG && window.APP_CONFIG.baseUrl) || '';
+        const btnExpMes = document.getElementById('plannerExportMonthBtn');
+        const lblExpMes = document.getElementById('plannerExportMonthLabel');
+        const btnExpAno = document.getElementById('plannerExportYearBtn');
+        if (btnExpMes) {
+            btnExpMes.href = `${base}/api/export_csv.php?company_id=${estado.empresaId}&year=${estado.ano}&month=${estado.mes}`;
+        }
+        if (lblExpMes) {
+            lblExpMes.textContent = `Exportar ${MESES_CURTO[estado.mes - 1]}/${estado.ano}`;
+        }
+        if (btnExpAno) {
+            btnExpAno.href = `${base}/api/export_csv.php?company_id=${estado.empresaId}&year=${estado.ano}&filter_year=1`;
         }
     }
 
@@ -1071,8 +1266,38 @@ window.PlannerBoard = (function () {
 
     function applyFilters() {
         estado.filtroStatus = document.getElementById('filterStatus')?.value || 'all';
+        estado.filtroAprovacao = document.getElementById('filterApproval')?.value || 'all';
+        estado.filtroTipo = document.getElementById('filterType')?.value || 'all';
         estado.filtroCampanha = (document.getElementById('filterCampaign')?.value || '').trim();
+        estado.filtroBusca = (document.getElementById('filterSearch')?.value || '').trim();
+        atualizarBotaoLimparFiltros();
         reload();
+    }
+
+    function applyFiltersDebounced() {
+        clearTimeout(timerFiltro);
+        timerFiltro = setTimeout(applyFilters, 220);
+    }
+
+    function clearFilters() {
+        const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+        setVal('filterStatus', 'all');
+        setVal('filterApproval', 'all');
+        setVal('filterType', 'all');
+        setVal('filterCampaign', '');
+        setVal('filterSearch', '');
+        applyFilters();
+    }
+
+    function atualizarBotaoLimparFiltros() {
+        const btn = document.getElementById('btnLimparFiltrosPlanner');
+        if (!btn) return;
+        const temFiltro = estado.filtroStatus !== 'all'
+            || estado.filtroAprovacao !== 'all'
+            || estado.filtroTipo !== 'all'
+            || estado.filtroCampanha !== ''
+            || estado.filtroBusca !== '';
+        btn.classList.toggle('hidden', !temFiltro);
     }
 
     /** Renderiza a barra anual de 12 meses (rolável horizontalmente no celular). */
@@ -1121,8 +1346,17 @@ window.PlannerBoard = (function () {
         if (estado.filtroStatus && estado.filtroStatus !== 'all') {
             params.set('status', estado.filtroStatus);
         }
+        if (estado.filtroAprovacao && estado.filtroAprovacao !== 'all') {
+            params.set('approval', estado.filtroAprovacao);
+        }
+        if (estado.filtroTipo && estado.filtroTipo !== 'all') {
+            params.set('post_type', estado.filtroTipo);
+        }
         if (estado.filtroCampanha) {
             params.set('campaign', estado.filtroCampanha);
+        }
+        if (estado.filtroBusca) {
+            params.set('q', estado.filtroBusca);
         }
 
         try {
@@ -1134,6 +1368,10 @@ window.PlannerBoard = (function () {
             }
             estado.posts = data.posts || [];
             estado.contagemMensal = data.monthly_counts || {};
+            const dl = document.getElementById('plannerCampaignSuggestions');
+            if (dl && Array.isArray(data.campaigns)) {
+                dl.innerHTML = data.campaigns.map(c => `<option value="${App.escapeHtml(c)}"></option>`).join('');
+            }
             renderizarBarraAnual();
             renderizarCalendario();
             renderizarBandejaSemData();
@@ -1265,6 +1503,15 @@ window.PlannerBoard = (function () {
                         ? `<div class="aspect-[4/5] w-full overflow-hidden border-b borda-fina sup-sutil"><img src="${App.escapeHtml(App.assetUrl(post.images[0].file_path))}" alt="" class="h-full w-full object-cover"></div>`
                         : `<div class="flex h-20 items-center justify-center border-b border-dashed borda-fina sup-base px-2 text-center text-[10px] texto-suave">${st.label}</div>`;
 
+                    const redesAtivas = [];
+                    const targets = post.publish_targets_parsed || {};
+                    if (targets.instagram?.enabled) redesAtivas.push('IG');
+                    if (targets.facebook?.enabled) redesAtivas.push('FB');
+                    if (targets.linkedin?.enabled) redesAtivas.push('IN');
+                    const seloRedes = redesAtivas.length
+                        ? `<div class="text-[9px] font-bold uppercase tracking-[0.08em] texto-suave">Programado: ${redesAtivas.join(' · ')}</div>`
+                        : '';
+
                     return `
                         <button type="button" onclick="PostModal.openById(${post.id})"
                                 class="w-full overflow-hidden border borda-fina sup-card text-left transition hover:borda-media">
@@ -1278,6 +1525,7 @@ window.PlannerBoard = (function () {
                                 </div>
                                 <div class="line-clamp-2 text-xs font-semibold leading-snug texto-principal">${App.escapeHtml(post.title)}</div>
                                 ${post.campaign ? `<div class="truncate border-l-2 border-[#D92B2B] pl-1.5 text-[9px] font-semibold uppercase tracking-[0.06em] texto-sec">${App.escapeHtml(post.campaign)}</div>` : ''}
+                                ${seloRedes}
                                 <div class="flex items-center justify-between pt-1">
                                     <span class="inline-flex items-center px-1.5 py-0.5 text-[9px] font-semibold uppercase ${st.badge}">${st.label}</span>
                                     <span class="text-[10px] font-bold">
@@ -1346,6 +1594,8 @@ window.PlannerBoard = (function () {
         navigate,
         goToday,
         applyFilters,
+        applyFiltersDebounced,
+        clearFilters,
         reload,
     };
 })();

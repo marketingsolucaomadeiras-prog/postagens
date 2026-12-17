@@ -117,6 +117,18 @@ function statusMeta(string $status): array
             'dot' => 'bg-emerald-600',
             'color' => '#059669',
         ],
+        'a_agendar' => [
+            'label' => 'A Agendar',
+            'badge' => 'border border-cyan-700/30 bg-cyan-50 text-cyan-900 dark:border-cyan-400/30 dark:bg-cyan-950/60 dark:text-cyan-200',
+            'dot' => 'bg-cyan-600',
+            'color' => '#0891B2',
+        ],
+        'agendado' => [
+            'label' => 'Agendado',
+            'badge' => 'border border-indigo-700/30 bg-indigo-50 text-indigo-900 dark:border-indigo-400/30 dark:bg-indigo-950/60 dark:text-indigo-200',
+            'dot' => 'bg-indigo-600',
+            'color' => '#4F46E5',
+        ],
         'planejado' => [
             'label' => 'Planejado',
             'badge' => 'border border-blue-700/30 bg-blue-50 text-blue-900 dark:border-blue-400/30 dark:bg-blue-950/60 dark:text-blue-200',
@@ -272,6 +284,15 @@ function getPostsWithRelations(PDO $pdo, array $posts): array
         $pid = (int) $post['id'];
         $post['images'] = $imagensPorPost[$pid] ?? [];
         $post['comments'] = $comentariosPorPost[$pid] ?? [];
+        // Decodifica as redes da programação oficial (Instagram, Facebook, LinkedIn)
+        $targets = [];
+        if (!empty($post['publish_targets'])) {
+            $dec = json_decode((string) $post['publish_targets'], true);
+            if (is_array($dec)) {
+                $targets = $dec;
+            }
+        }
+        $post['publish_targets_parsed'] = $targets;
     }
     unset($post);
 

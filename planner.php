@@ -63,13 +63,26 @@ require_once __DIR__ . '/includes/header.php';
             </div>
         </div>
 
-        <?php if (canCreatePosts($currentUser)): ?>
-            <a href="<?= e(BASE_URL) ?>/importar.php?company_id=<?= $companyId ?>"
+        <div class="flex flex-wrap items-center gap-2">
+            <a id="plannerExportMonthBtn"
+               href="<?= e(BASE_URL) ?>/api/export_csv.php?company_id=<?= $companyId ?>&year=<?= $ano ?>&month=<?= $mes ?>"
                class="btn-sutil inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.08em]">
-                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
-                <span>Importar CSV</span>
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
+                <span id="plannerExportMonthLabel">Exportar Mês</span>
             </a>
-        <?php endif; ?>
+            <a id="plannerExportYearBtn"
+               href="<?= e(BASE_URL) ?>/api/export_csv.php?company_id=<?= $companyId ?>&year=<?= $ano ?>&filter_year=1"
+               class="btn-sutil inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.08em]">
+                <span>Exportar Ano</span>
+            </a>
+            <?php if (canCreatePosts($currentUser)): ?>
+                <a href="<?= e(BASE_URL) ?>/importar.php?company_id=<?= $companyId ?>"
+                   class="btn-sutil inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.08em]">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+                    <span>Importar CSV</span>
+                </a>
+            <?php endif; ?>
+        </div>
     </div>
 
     <!-- Índice Anual (12 Meses) -->
@@ -89,40 +102,81 @@ require_once __DIR__ . '/includes/header.php';
         <div id="annualMonthsBar" class="ocultar-scroll flex border-y borda-fina sup-card overflow-x-auto xl:grid xl:grid-cols-12"></div>
     </div>
 
-    <!-- Barra de Controle do Calendário -->
-    <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div class="flex flex-wrap items-center gap-3">
-            <div class="inline-flex border borda-media sup-card">
-                <button type="button" id="btnViewWeek" onclick="PlannerBoard.setView('week')" class="px-3.5 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] texto-suave">Semanal</button>
-                <button type="button" id="btnViewMonth" onclick="PlannerBoard.setView('month')" class="bg-[#111111] text-white dark:bg-[#F2F1ED] dark:text-[#111111] px-3.5 py-1.5 text-xs font-semibold uppercase tracking-[0.06em]">Mensal</button>
+    <!-- Barra de Controle do Calendário + Filtros Expandidos -->
+    <div class="space-y-3">
+        <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div class="flex flex-wrap items-center gap-3">
+                <div class="inline-flex border borda-media sup-card">
+                    <button type="button" id="btnViewWeek" onclick="PlannerBoard.setView('week')" class="px-3.5 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] texto-suave">Semanal</button>
+                    <button type="button" id="btnViewMonth" onclick="PlannerBoard.setView('month')" class="bg-[#111111] text-white dark:bg-[#F2F1ED] dark:text-[#111111] px-3.5 py-1.5 text-xs font-semibold uppercase tracking-[0.06em]">Mensal</button>
+                </div>
+
+                <div class="flex items-center gap-1">
+                    <button type="button" onclick="PlannerBoard.navigate(-1)" aria-label="Período anterior" class="btn-sutil flex h-8 w-8 items-center justify-center">
+                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 18 9 12 15 6"/></svg>
+                    </button>
+                    <button type="button" onclick="PlannerBoard.goToday()" class="btn-sutil h-8 px-3 text-xs font-semibold uppercase tracking-[0.06em]">Hoje</button>
+                    <button type="button" onclick="PlannerBoard.navigate(1)" aria-label="Próximo período" class="btn-sutil flex h-8 w-8 items-center justify-center">
+                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="9 18 15 12 9 6"/></svg>
+                    </button>
+                </div>
+
+                <strong id="plannerPeriodTitle" class="text-sm font-bold tracking-tight sm:text-base"></strong>
             </div>
 
-            <div class="flex items-center gap-1">
-                <button type="button" onclick="PlannerBoard.navigate(-1)" aria-label="Período anterior" class="btn-sutil flex h-8 w-8 items-center justify-center">
-                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 18 9 12 15 6"/></svg>
+            <div class="flex items-center gap-2">
+                <button type="button" id="btnLimparFiltrosPlanner" onclick="PlannerBoard.clearFilters()"
+                        class="hidden text-[11px] font-semibold uppercase tracking-[0.08em] text-[#D92B2B] underline underline-offset-4">
+                    Limpar filtros
                 </button>
-                <button type="button" onclick="PlannerBoard.goToday()" class="btn-sutil h-8 px-3 text-xs font-semibold uppercase tracking-[0.06em]">Hoje</button>
-                <button type="button" onclick="PlannerBoard.navigate(1)" aria-label="Próximo período" class="btn-sutil flex h-8 w-8 items-center justify-center">
-                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="9 18 15 12 9 6"/></svg>
+                <button type="button" onclick="document.getElementById('plannerFilterBar').classList.toggle('hidden')"
+                        class="btn-sutil inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold md:hidden">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+                    <span>Filtros</span>
                 </button>
             </div>
-
-            <strong id="plannerPeriodTitle" class="text-sm font-bold tracking-tight sm:text-base"></strong>
         </div>
 
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <select id="filterStatus" onchange="PlannerBoard.applyFilters()" class="campo-editorial px-3 py-1.5 text-xs font-medium">
+        <!-- Faixa Minimalista de Filtros do Planner -->
+        <div id="plannerFilterBar" class="hidden grid-cols-1 gap-2.5 border-y borda-fina sup-card px-3.5 py-3 sm:grid-cols-2 md:grid lg:grid-cols-5">
+            <div class="relative">
+                <svg class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 texto-suave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                <input type="search" id="filterSearch" oninput="PlannerBoard.applyFiltersDebounced()" placeholder="Buscar título ou copy..."
+                       class="campo-editorial w-full py-1.5 pl-8 pr-2.5 text-xs">
+            </div>
+
+            <select id="filterStatus" onchange="PlannerBoard.applyFilters()" class="campo-editorial px-2.5 py-1.5 text-xs font-medium">
                 <option value="all">Todos os status</option>
-                <option value="idealizacao">Idealização</option>
                 <option value="aguardando_aprovacao">Em Aprovação</option>
                 <option value="ajustes">Ajustes</option>
                 <option value="aprovado">Aprovado</option>
+                <option value="a_agendar">A Agendar (Liberado)</option>
+                <option value="agendado">Agendado</option>
                 <option value="planejado">Planejado</option>
                 <option value="publicado">Publicado</option>
+                <option value="idealizacao">Idealização</option>
             </select>
 
-            <input type="text" id="filterCampaign" oninput="PlannerBoard.applyFilters()" placeholder="Filtrar campanha..."
-                   class="campo-editorial w-full px-3 py-1.5 text-xs sm:w-48">
+            <select id="filterApproval" onchange="PlannerBoard.applyFilters()" class="campo-editorial px-2.5 py-1.5 text-xs font-medium">
+                <option value="all">Qualquer aprovação</option>
+                <option value="pendente">Pendências (Copy ou Arte)</option>
+                <option value="copy_pendente">Copy pendente</option>
+                <option value="imagem_pendente">Arte pendente</option>
+                <option value="ajustes">Com ajuste pedido</option>
+                <option value="tudo_aprovado">Copy e Arte aprovadas</option>
+            </select>
+
+            <select id="filterType" onchange="PlannerBoard.applyFilters()" class="campo-editorial px-2.5 py-1.5 text-xs font-medium">
+                <option value="all">Estático e Carrossel</option>
+                <option value="estatico">Apenas Estático</option>
+                <option value="carrossel">Apenas Carrossel</option>
+            </select>
+
+            <div>
+                <input type="text" id="filterCampaign" list="plannerCampaignSuggestions" oninput="PlannerBoard.applyFiltersDebounced()" placeholder="Filtrar campanha..."
+                       class="campo-editorial w-full px-2.5 py-1.5 text-xs">
+                <datalist id="plannerCampaignSuggestions"></datalist>
+            </div>
         </div>
     </div>
 

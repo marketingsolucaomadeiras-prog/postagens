@@ -44,6 +44,9 @@ if ($metodo === 'GET') {
     $fim = trim((string) ($_GET['end'] ?? ''));
     $status = trim((string) ($_GET['status'] ?? ''));
     $campanha = trim((string) ($_GET['campaign'] ?? ''));
+    $tipoPost = trim((string) ($_GET['post_type'] ?? ''));
+    $aprovacao = trim((string) ($_GET['approval'] ?? ''));
+    $busca = trim((string) ($_GET['q'] ?? ''));
     $incluirSemData = !empty($_GET['include_unscheduled']);
 
     $filtros = [];
@@ -64,6 +67,30 @@ if ($metodo === 'GET') {
         $parametros['campaign'] = '%' . mb_strtolower($campanha, 'UTF-8') . '%';
     }
 
+    if (in_array($tipoPost, ['estatico', 'carrossel'], true)) {
+        $filtros[] = 'p.post_type = :post_type';
+        $parametros['post_type'] = $tipoPost;
+    }
+
+    // Filtro granular de aprovação (Copy e Imagem)
+    if ($aprovacao === 'pendente') {
+        $filtros[] = "(p.copy_status = 'pendente' OR p.image_status = 'pendente')";
+    } elseif ($aprovacao === 'copy_pendente') {
+        $filtros[] = "p.copy_status = 'pendente'";
+    } elseif ($aprovacao === 'imagem_pendente') {
+        $filtros[] = "p.image_status = 'pendente'";
+    } elseif ($aprovacao === 'ajustes') {
+        $filtros[] = "(p.copy_status = 'alteracao_solicitada' OR p.image_status = 'alteracao_solicitada')";
+    } elseif ($aprovacao === 'tudo_aprovado') {
+        $filtros[] = "(p.copy_status = 'aprovado' AND p.image_status = 'aprovado')";
+    }
+
+    // Busca livre por título, copy ou campanha
+    if ($busca !== '') {
+        $filtros[] = '(LOWER(p.title) LIKE :busca OR LOWER(p.copy) LIKE :busca OR LOWER(p.campaign) LIKE :busca)';
+        $parametros['busca'] = '%' . mb_strtolower($busca, 'UTF-8') . '%';
+    }
+
     if ($inicio !== '' && $fim !== '') {
         $filtros[] = $incluirSemData
             ? '((p.scheduled_at >= :start_dt AND p.scheduled_at <= :end_dt) OR p.scheduled_at IS NULL)'
@@ -79,6 +106,11 @@ if ($metodo === 'GET') {
             : '(p.scheduled_at >= :start_dt AND p.scheduled_at <= :end_dt)';
         $parametros['start_dt'] = $inicioMes;
         $parametros['end_dt'] = $fimMes;
+    } elseif (!empty($_GET['scope']) && $_GET['scope'] === 'year') {
+        $filtros[] = $incluirSemData
+            ? '(p.scheduled_at LIKE :ano_like OR p.scheduled_at IS NULL)'
+            : 'p.scheduled_at LIKE :ano_like';
+        $parametros['ano_like'] = sprintf('%04d-%%', $ano);
     }
 
     $sql = '
@@ -122,11 +154,20 @@ if ($metodo === 'GET') {
         }
     }
 
+    // Lista distinta de campanhas existentes da empresa para sugestões no filtro
+    $campanhasDisponiveis = [];
+    if ($empresaId) {
+        $stmtCamp = $pdo->prepare("SELECT DISTINCT campaign FROM posts WHERE company_id = ? AND campaign IS NOT NULL AND TRIM(campaign) <> '' ORDER BY campaign ASC");
+        $stmtCamp->execute([$empresaId]);
+        $campanhasDisponiveis = array_map(fn($r) => $r['campaign'], $stmtCamp->fetchAll());
+    }
+
     jsonResponse([
         'ok' => true,
         'posts' => $posts,
         'monthly_counts' => $contagemMensal,
         'unscheduled_count' => $semDataTotal,
+        'campaigns' => $campanhasDisponiveis,
     ]);
 }
 
@@ -152,6 +193,54 @@ if (!canCreatePosts($usuario)) {
 $acao = trim((string) ($_POST['action'] ?? 'create'));
 
 try {
+    // ---------------------------------------------------------------------
+    // EDIÇÃO RÁPIDA EM LINHA (VISÃO LISTA DO PLANNER)
+    // Atualiza apenas título, tipo, data/hora e campanha sem mexer nas imagens
+    // ---------------------------------------------------------------------
+    if ($acao === 'quick_update') {
+        $postId = (int) ($_POST['id'] ?? 0);
+        $stmt = $pdo->prepare('SELECT * FROM posts WHERE id = ?');
+        $stmt->execute([$postId]);
+        $existente = $stmt->fetch();
+        if (!$existente) {
+            jsonResponse(['ok' => false, 'error' => 'Postagem não encontrada.'], 404);
+        }
+
+        $titulo = trim((string) ($_POST['title'] ?? ''));
+        if ($titulo === '') {
+            jsonResponse(['ok' => false, 'error' => 'O título não pode ficar vazio.'], 400);
+        }
+
+        $tipoPost = trim((string) ($_POST['post_type'] ?? $existente['post_type']));
+        if (!in_array($tipoPost, ['estatico', 'carrossel'], true)) {
+            $tipoPost = 'estatico';
+        }
+
+        $campanha = trim((string) ($_POST['campaign'] ?? ''));
+        $dataStr = trim((string) ($_POST['scheduled_date'] ?? ''));
+        $horaStr = trim((string) ($_POST['scheduled_time'] ?? ''));
+        $agendadoEm = null;
+        if ($dataStr !== '') {
+            $parteHora = $horaStr !== '' ? $horaStr : '12:00';
+            if (strlen($parteHora) === 5) {
+                $parteHora .= ':00';
+            }
+            $agendadoEm = $dataStr . ' ' . $parteHora;
+        }
+
+        $pdo->prepare('
+            UPDATE posts
+            SET title = ?, post_type = ?, scheduled_at = ?, campaign = ?, updated_by = ?, updated_at = ?
+            WHERE id = ?
+        ')->execute([$titulo, $tipoPost, $agendadoEm, $campanha, $usuario['id'], date('Y-m-d H:i:s'), $postId]);
+
+        jsonResponse([
+            'ok' => true,
+            'message' => 'Linha atualizada!',
+            'post' => buscarPostCompletoPorId($pdo, $postId),
+        ]);
+    }
+
     // ---------------------------------------------------------------------
     // EXCLUSÃO DE POSTAGEM
     // ---------------------------------------------------------------------

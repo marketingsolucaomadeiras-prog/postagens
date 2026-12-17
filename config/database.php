@@ -44,10 +44,98 @@ function getDB(): PDO
         $check = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='companies'")->fetch();
         if (!$check) {
             initializeSQLiteDatabase($pdo);
+        } else {
+            ensureSQLiteMigrations($pdo);
         }
     }
 
     return $pdo;
+}
+
+/**
+ * Aplica migrações incrementais seguras em bancos SQLite já existentes
+ * (sem perder nenhum dado já cadastrado).
+ */
+function ensureSQLiteMigrations(PDO $pdo): void
+{
+    $cols = $pdo->query("PRAGMA table_info('posts')")->fetchAll();
+    $nomes = array_map(fn($c) => $c['name'], $cols);
+
+    if (!in_array('publish_targets', $nomes, true)) {
+        $pdo->exec("ALTER TABLE posts ADD COLUMN publish_targets TEXT DEFAULT NULL;");
+    }
+    if (!in_array('official_scheduled_at', $nomes, true)) {
+        $pdo->exec("ALTER TABLE posts ADD COLUMN official_scheduled_at TEXT DEFAULT NULL;");
+    }
+    if (!in_array('official_scheduled_by', $nomes, true)) {
+        $pdo->exec("ALTER TABLE posts ADD COLUMN official_scheduled_by INTEGER DEFAULT NULL;");
+    }
+    if (!in_array('external_ref', $nomes, true)) {
+        $pdo->exec("ALTER TABLE posts ADD COLUMN external_ref TEXT DEFAULT NULL;");
+    }
+
+    // Atualiza a restrição CHECK da coluna status para aceitar 'a_agendar' e 'agendado' sem perder dados
+    $tableSql = (string) $pdo->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='posts'")->fetchColumn();
+    if ($tableSql !== '' && (strpos($tableSql, "'a_agendar'") === false || strpos($tableSql, "'agendado'") === false)) {
+        $pdo->exec('PRAGMA foreign_keys = OFF;');
+        $pdo->beginTransaction();
+        try {
+            $pdo->exec("
+                CREATE TABLE posts_migrated (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    company_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    copy TEXT DEFAULT '',
+                    post_type TEXT NOT NULL DEFAULT 'estatico' CHECK(post_type IN ('estatico', 'carrossel')),
+                    scheduled_at TEXT DEFAULT NULL,
+                    campaign TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'idealizacao' CHECK(status IN ('idealizacao', 'aguardando_aprovacao', 'ajustes', 'aprovado', 'a_agendar', 'agendado', 'planejado', 'publicado')),
+                    copy_status TEXT NOT NULL DEFAULT 'pendente' CHECK(copy_status IN ('pendente', 'aprovado', 'alteracao_solicitada')),
+                    copy_feedback TEXT DEFAULT '',
+                    image_status TEXT NOT NULL DEFAULT 'pendente' CHECK(image_status IN ('pendente', 'aprovado', 'alteracao_solicitada')),
+                    image_feedback TEXT DEFAULT '',
+                    publish_targets TEXT DEFAULT NULL,
+                    official_scheduled_at TEXT DEFAULT NULL,
+                    official_scheduled_by INTEGER DEFAULT NULL,
+                    created_by INTEGER DEFAULT NULL,
+                    updated_by INTEGER DEFAULT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                    FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
+                    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+                    FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL
+                );
+            ");
+
+            $pdo->exec("
+                INSERT INTO posts_migrated (
+                    id, company_id, title, copy, post_type, scheduled_at, campaign,
+                    status, copy_status, copy_feedback, image_status, image_feedback,
+                    publish_targets, official_scheduled_at, official_scheduled_by,
+                    created_by, updated_by, created_at, updated_at
+                )
+                SELECT
+                    id, company_id, title, copy, post_type, scheduled_at, campaign,
+                    status, copy_status, copy_feedback, image_status, image_feedback,
+                    publish_targets, official_scheduled_at, official_scheduled_by,
+                    created_by, updated_by, created_at, updated_at
+                FROM posts;
+            ");
+
+            $pdo->exec('DROP TABLE posts;');
+            $pdo->exec('ALTER TABLE posts_migrated RENAME TO posts;');
+            $pdo->exec('CREATE INDEX IF NOT EXISTS idx_posts_company_date ON posts(company_id, scheduled_at);');
+            $pdo->exec('CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status);');
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $pdo->exec('PRAGMA foreign_keys = ON;');
+            throw $e;
+        }
+        $pdo->exec('PRAGMA foreign_keys = ON;');
+    }
 }
 
 function initializeSQLiteDatabase(PDO $pdo): void
@@ -86,11 +174,15 @@ function initializeSQLiteDatabase(PDO $pdo): void
             post_type TEXT NOT NULL DEFAULT 'estatico' CHECK(post_type IN ('estatico', 'carrossel')),
             scheduled_at TEXT DEFAULT NULL,
             campaign TEXT DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'idealizacao' CHECK(status IN ('idealizacao', 'aguardando_aprovacao', 'ajustes', 'aprovado', 'planejado', 'publicado')),
+            status TEXT NOT NULL DEFAULT 'idealizacao' CHECK(status IN ('idealizacao', 'aguardando_aprovacao', 'ajustes', 'aprovado', 'a_agendar', 'agendado', 'planejado', 'publicado')),
             copy_status TEXT NOT NULL DEFAULT 'pendente' CHECK(copy_status IN ('pendente', 'aprovado', 'alteracao_solicitada')),
             copy_feedback TEXT DEFAULT '',
             image_status TEXT NOT NULL DEFAULT 'pendente' CHECK(image_status IN ('pendente', 'aprovado', 'alteracao_solicitada')),
             image_feedback TEXT DEFAULT '',
+            publish_targets TEXT DEFAULT NULL,
+            official_scheduled_at TEXT DEFAULT NULL,
+            official_scheduled_by INTEGER DEFAULT NULL,
+            external_ref TEXT DEFAULT NULL,
             created_by INTEGER DEFAULT NULL,
             updated_by INTEGER DEFAULT NULL,
             created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
