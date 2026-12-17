@@ -51,7 +51,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             try { localStorage.setItem('planner_tema', escuro ? 'dark' : 'light'); } catch (e) {}
         }
     </script>
-    <link rel="stylesheet" href="<?= e(BASE_URL) ?>/assets/css/tailwind.css">
+    <link rel="stylesheet" href="<?= e(BASE_URL) ?>/assets/css/tailwind.css?v=<?= (int) @filemtime(BASE_PATH . '/assets/css/tailwind.css') ?>">
 </head>
 <body class="flex min-h-full items-center justify-center sup-base texto-principal p-4 antialiased">
     <div class="w-full max-w-md border borda-fina sup-card p-7 sm:p-9">
@@ -69,6 +69,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 <svg class="block h-4 w-4 dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             </button>
         </div>
+
+        <?php if (!empty($_GET['db_reset'])): ?>
+            <div class="mb-5 border-l-2 border-emerald-700 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                Banco de dados excluído e reinicializado do zero com sucesso. Entre novamente usando um dos acessos iniciais.
+            </div>
+        <?php endif; ?>
 
         <?php if ($erro !== ''): ?>
             <div class="mb-5 border-l-2 border-[#D92B2B] bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">

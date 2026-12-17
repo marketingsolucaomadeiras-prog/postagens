@@ -6,9 +6,11 @@
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/csv_sync_helper.php';
+require_once __DIR__ . '/../includes/google_sheets_lib.php';
 
 $usuario = requireAuth(true);
-if (!canCreatePosts($usuario)) {
+$modoCheck = trim((string) ($_POST['mode'] ?? 'preview'));
+if (!canCreatePosts($usuario) && !($modoCheck === 'commit' && canManageSystem($usuario))) {
     jsonResponse(['ok' => false, 'error' => 'Apenas o perfil Social Media pode importar planilhas CSV.'], 403);
 }
 
@@ -38,6 +40,9 @@ try {
         }
 
         $res = persistirLinhasNoBanco($pdo, $linhas, (int) $usuario['id'], $atualizarExistentes);
+        if (($res['created'] + $res['updated']) > 0) {
+            marcarSyncSheetsPendente($pdo);
+        }
         jsonResponse([
             'ok' => true,
             'created' => $res['created'],
@@ -72,6 +77,7 @@ try {
                 'error' => 'Nenhuma linha válida encontrada. Use "Pré-visualizar" para conferir possíveis erros.',
             ], 400);
         }
+        marcarSyncSheetsPendente($pdo);
         jsonResponse([
             'ok' => true,
             'created' => $res['created'],

@@ -24,7 +24,8 @@ if (!$company) {
 
 $ano = isset($_GET['year']) ? (int) $_GET['year'] : (int) date('Y');
 $mes = isset($_GET['month']) ? (int) $_GET['month'] : (int) date('n');
-$visao = (isset($_GET['view']) && $_GET['view'] === 'week') ? 'week' : 'month';
+$visaoParam = (string) ($_GET['view'] ?? 'month');
+$visao = in_array($visaoParam, ['week', 'month', 'list'], true) ? $visaoParam : 'month';
 
 $aniversario = calculateCompanyBirthday($company, $ano);
 
@@ -107,8 +108,15 @@ require_once __DIR__ . '/includes/header.php';
         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div class="flex flex-wrap items-center gap-3">
                 <div class="inline-flex border borda-media sup-card">
-                    <button type="button" id="btnViewWeek" onclick="PlannerBoard.setView('week')" class="px-3.5 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] texto-suave">Semanal</button>
-                    <button type="button" id="btnViewMonth" onclick="PlannerBoard.setView('month')" class="bg-[#111111] text-white dark:bg-[#F2F1ED] dark:text-[#111111] px-3.5 py-1.5 text-xs font-semibold uppercase tracking-[0.06em]">Mensal</button>
+                    <button type="button" id="btnViewWeek" onclick="PlannerBoard.setView('week')" class="px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] texto-suave">Semanal</button>
+                    <button type="button" id="btnViewMonth" onclick="PlannerBoard.setView('month')" class="bg-[#111111] text-white dark:bg-[#F2F1ED] dark:text-[#111111] px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.06em]">Mensal</button>
+                    <button type="button" id="btnViewList" onclick="PlannerBoard.setView('list')" class="px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] texto-suave">Lista</button>
+                </div>
+
+                <!-- Escopo exclusivo da Visão Lista (Mês selecionado ou Ano inteiro) -->
+                <div id="listScopeToggle" class="hidden border borda-fina sup-card">
+                    <button type="button" id="btnListScopeMonth" onclick="PlannerBoard.setListScope('month')" class="bg-[#111111] text-white dark:bg-[#F2F1ED] dark:text-[#111111] px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.06em]">Mês</button>
+                    <button type="button" id="btnListScopeYear" onclick="PlannerBoard.setListScope('year')" class="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] texto-suave">Ano Todo</button>
                 </div>
 
                 <div class="flex items-center gap-1">

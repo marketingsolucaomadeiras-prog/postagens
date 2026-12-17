@@ -87,6 +87,8 @@ window.PostModal = (function () {
         document.getElementById('approvalSection').classList.add('hidden');
         document.getElementById('btnDeletePost').classList.add('hidden');
         document.getElementById('btnDeletePost').classList.remove('inline-flex');
+        const btnDup = document.getElementById('btnDuplicatePost');
+        if (btnDup) { btnDup.classList.add('hidden'); btnDup.classList.remove('inline-flex'); }
 
         document.getElementById('pfId').value = '';
         document.getElementById('pfCompany').value = String(empresaId || (cfg().companies[0]?.id ?? 1));
@@ -195,6 +197,8 @@ window.PostModal = (function () {
             }
             document.getElementById('btnDeletePost').classList.remove('hidden');
             document.getElementById('btnDeletePost').classList.add('inline-flex');
+            const btnDup = document.getElementById('btnDuplicatePost');
+            if (btnDup) { btnDup.classList.remove('hidden'); btnDup.classList.add('inline-flex'); }
             renderizarMiniaturas();
         } else {
             document.getElementById('roCompany').textContent = `${post.company_name} (${post.instagram_handle})`;
@@ -740,24 +744,72 @@ window.PostModal = (function () {
     }
 
     async function removePost() {
-        if (!postAtual || !confirm(`Deseja realmente excluir o post "${postAtual.title}"?`)) return;
+        if (!postAtual) return;
+        const ok = await deleteById(postAtual.id, postAtual.title);
+        if (ok) close();
+    }
+
+    /** Exclui uma postagem pelo ID (usado no Modal, Dashboard e Visão Lista). */
+    async function deleteById(postId, titulo = '') {
+        const msg = titulo
+            ? `Deseja realmente excluir o post "${titulo}"?`
+            : 'Deseja realmente excluir esta postagem?';
+        if (!confirm(msg)) return false;
+
         const fd = new FormData();
         fd.append('csrf_token', cfg().csrfToken);
         fd.append('action', 'delete');
-        fd.append('id', String(postAtual.id));
+        fd.append('id', String(postId));
 
         try {
             const res = await fetch(`${base()}/api/posts.php`, { method: 'POST', body: fd });
             const data = await res.json();
             if (!data.ok) {
                 App.toast(data.error || 'Não foi possível excluir.', 'erro');
-                return;
+                return false;
             }
             App.toast(data.message || 'Postagem excluída.', 'sucesso');
-            close();
             atualizarTelaFundo();
+            return true;
         } catch (err) {
             App.toast('Erro ao excluir postagem.', 'erro');
+            return false;
+        }
+    }
+
+    /** Duplica a postagem aberta no modal. */
+    async function duplicatePost() {
+        if (!postAtual) return;
+        const criado = await duplicateById(postAtual.id, false);
+        if (criado) {
+            preencherPostExistente(criado);
+        }
+    }
+
+    /** Duplica qualquer postagem pelo ID (usado no Modal, Dashboard e Visão Lista). */
+    async function duplicateById(postId, recarregar = true) {
+        const fd = new FormData();
+        fd.append('csrf_token', cfg().csrfToken);
+        fd.append('action', 'duplicate');
+        fd.append('id', String(postId));
+
+        try {
+            const res = await fetch(`${base()}/api/posts.php`, { method: 'POST', body: fd });
+            const data = await res.json();
+            if (!data.ok) {
+                App.toast(data.error || 'Não foi possível duplicar.', 'erro');
+                return null;
+            }
+            App.toast(data.message || 'Postagem duplicada!', 'sucesso');
+            if (recarregar) atualizarTelaFundo();
+            else {
+                if (window.PlannerBoard && typeof window.PlannerBoard.reload === 'function') window.PlannerBoard.reload();
+                if (window.AutoSheetsSync) AutoSheetsSync.notifyLocalChange();
+            }
+            return data.post || null;
+        } catch (err) {
+            App.toast('Erro ao duplicar postagem.', 'erro');
+            return null;
         }
     }
 
@@ -1013,10 +1065,13 @@ window.PostModal = (function () {
     }
 
     function atualizarTelaFundo() {
+        if (window.AutoSheetsSync) {
+            AutoSheetsSync.notifyLocalChange();
+        }
         if (window.PlannerBoard && typeof window.PlannerBoard.reload === 'function') {
             window.PlannerBoard.reload();
         } else if (window.DASHBOARD_AUTO_RELOAD) {
-            setTimeout(() => window.location.reload(), 600);
+            setTimeout(() => window.location.reload(), 700);
         }
     }
 
@@ -1028,6 +1083,9 @@ window.PostModal = (function () {
         }
         document.body.classList.remove('overflow-hidden');
         limparEstadoMidia();
+        if (window.AutoSheetsSync) {
+            AutoSheetsSync.onModalClosed();
+        }
     }
 
     // Inicializa arrastar arquivos na área de envio, swipe no carrossel e fechamento por ESC
@@ -1098,6 +1156,9 @@ window.PostModal = (function () {
         submitWithMode,
         save,
         removePost,
+        deleteById,
+        duplicatePost,
+        duplicateById,
         reviewPart,
         approveAll,
         changeStatus,
@@ -1124,7 +1185,8 @@ window.PlannerBoard = (function () {
         mesAniversario: 0,
         diaAniversario: 0,
         anoFundacao: 0,
-        visao: 'month', // 'month' | 'week'
+        visao: 'month', // 'month' | 'week' | 'list'
+        escopoLista: 'month', // 'month' | 'year' (usado quando visao === 'list')
         ano: new Date().getFullYear(),
         mes: new Date().getMonth() + 1,
         inicioSemana: null,
@@ -1151,7 +1213,7 @@ window.PlannerBoard = (function () {
         estado.empresaId = Number(opcoes.companyId);
         estado.ano = Number(opcoes.year || new Date().getFullYear());
         estado.mes = Number(opcoes.month || (new Date().getMonth() + 1));
-        estado.visao = opcoes.view === 'week' ? 'week' : 'month';
+        estado.visao = ['week', 'month', 'list'].includes(opcoes.view) ? opcoes.view : 'month';
         estado.mesAniversario = Number(opcoes.birthdayMonth || 0);
         estado.diaAniversario = Number(opcoes.birthdayDay || 0);
         estado.anoFundacao = Number(opcoes.foundedYear || 0);
@@ -1171,18 +1233,35 @@ window.PlannerBoard = (function () {
     function sincronizarControles() {
         const btnM = document.getElementById('btnViewMonth');
         const btnW = document.getElementById('btnViewWeek');
-        const ativoCls = 'bg-[#111111] text-white dark:bg-[#F2F1ED] dark:text-[#111111] px-3.5 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] transition';
-        const inativoCls = 'sup-card texto-suave hover:texto-principal px-3.5 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] transition';
+        const btnL = document.getElementById('btnViewList');
+        const ativoCls = 'bg-[#111111] text-white dark:bg-[#F2F1ED] dark:text-[#111111] px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] transition';
+        const inativoCls = 'sup-card texto-suave hover:texto-principal px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] transition';
 
         if (btnM) btnM.className = estado.visao === 'month' ? ativoCls : inativoCls;
         if (btnW) btnW.className = estado.visao === 'week' ? ativoCls : inativoCls;
+        if (btnL) btnL.className = estado.visao === 'list' ? ativoCls : inativoCls;
+
+        // Mostra alternador Mês / Ano Todo apenas na visão Lista
+        const boxEscopo = document.getElementById('listScopeToggle');
+        const btnLM = document.getElementById('btnListScopeMonth');
+        const btnLY = document.getElementById('btnListScopeYear');
+        if (boxEscopo) {
+            boxEscopo.classList.toggle('hidden', estado.visao !== 'list');
+            boxEscopo.classList.toggle('inline-flex', estado.visao === 'list');
+        }
+        const escAtivo = 'bg-[#111111] text-white dark:bg-[#F2F1ED] dark:text-[#111111] px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.06em]';
+        const escInativo = 'sup-card texto-suave hover:texto-principal px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.06em]';
+        if (btnLM) btnLM.className = estado.escopoLista === 'month' ? escAtivo : escInativo;
+        if (btnLY) btnLY.className = estado.escopoLista === 'year' ? escAtivo : escInativo;
 
         const anoEl = document.getElementById('plannerYearDisplay');
         if (anoEl) anoEl.textContent = String(estado.ano);
 
         const periodoEl = document.getElementById('plannerPeriodTitle');
         if (periodoEl) {
-            if (estado.visao === 'month') {
+            if (estado.visao === 'list' && estado.escopoLista === 'year') {
+                periodoEl.textContent = `Planejamento Anual — ${estado.ano}`;
+            } else if (estado.visao === 'month' || estado.visao === 'list') {
                 periodoEl.textContent = `${MESES_PT[estado.mes - 1]} de ${estado.ano}`;
             } else {
                 const ini = estado.inicioSemana;
@@ -1219,8 +1298,17 @@ window.PlannerBoard = (function () {
         reload();
     }
 
+    function setListScope(escopo) {
+        estado.escopoLista = escopo === 'year' ? 'year' : 'month';
+        sincronizarControles();
+        reload();
+    }
+
     function setMonth(mes) {
         estado.mes = mes;
+        if (estado.visao === 'list') {
+            estado.escopoLista = 'month';
+        }
         estado.inicioSemana = domingoDaSemana(new Date(estado.ano, estado.mes - 1, 1));
         renderizarBarraAnual();
         sincronizarControles();
@@ -1337,10 +1425,16 @@ window.PlannerBoard = (function () {
             const fim = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate() + 41);
             params.set('start', paraIso(ini));
             params.set('end', paraIso(fim));
-        } else {
+        } else if (estado.visao === 'week') {
             const fim = new Date(estado.inicioSemana.getFullYear(), estado.inicioSemana.getMonth(), estado.inicioSemana.getDate() + 6);
             params.set('start', paraIso(estado.inicioSemana));
             params.set('end', paraIso(fim));
+        } else if (estado.visao === 'list') {
+            if (estado.escopoLista === 'year') {
+                params.set('scope', 'year');
+            } else {
+                params.set('month', String(estado.mes));
+            }
         }
 
         if (estado.filtroStatus && estado.filtroStatus !== 'all') {
@@ -1403,6 +1497,179 @@ window.PlannerBoard = (function () {
         const { porData } = agruparPorData();
         const hojeIso = paraIso(new Date());
         const podeCriar = window.APP_CONFIG?.user?.canCreate;
+        const podeAprovar = window.APP_CONFIG?.user?.canApprove;
+
+        // =====================================================================
+        // VISÃO EM LISTA COM CRUD COMPLETO (CRIAR RÁPIDO, EDITAR, DUPLICAR, EXCLUIR E LOTE)
+        // =====================================================================
+        if (estado.visao === 'list') {
+            const opcoesStatus = [
+                ['idealizacao', 'Idealização'],
+                ['aguardando_aprovacao', 'Em Aprovação'],
+                ['ajustes', 'Ajustes'],
+                ['aprovado', 'Aprovado'],
+                ['a_agendar', 'A Agendar'],
+                ['agendado', 'Agendado'],
+                ['planejado', 'Planejado'],
+                ['publicado', 'Publicado'],
+            ];
+
+            const barraCriarLista = podeCriar ? `
+                <form onsubmit="PlannerBoard.quickCreateFromList(event)" class="grid grid-cols-1 gap-2 border-b borda-fina sup-base p-3 sm:grid-cols-2 lg:grid-cols-12">
+                    <div class="flex gap-1.5 lg:col-span-3">
+                        <input type="date" id="lst_new_date" class="campo-editorial num-tabular flex-1 px-2 py-1.5 text-xs" title="Data (opcional)">
+                        <input type="time" id="lst_new_time" value="18:00" class="campo-editorial num-tabular w-20 px-1.5 py-1.5 text-xs" title="Horário">
+                    </div>
+                    <input type="text" id="lst_new_title" required placeholder="Novo post rápido (Título/Tema)..." class="campo-editorial px-2.5 py-1.5 text-xs lg:col-span-4">
+                    <select id="lst_new_type" class="campo-editorial px-2 py-1.5 text-xs lg:col-span-2">
+                        <option value="estatico">Estático</option>
+                        <option value="carrossel">Carrossel</option>
+                    </select>
+                    <input type="text" id="lst_new_camp" placeholder="Campanha (opcional)" class="campo-editorial px-2.5 py-1.5 text-xs lg:col-span-2">
+                    <button type="submit" class="btn-primario px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] lg:col-span-1">+ Criar</button>
+                </form>
+                <div id="listBulkBar" class="hidden items-center justify-between gap-2 border-b borda-fina bg-red-500/10 px-4 py-2 text-xs">
+                    <span id="listBulkCount" class="font-semibold">0 selecionado(s)</span>
+                    <button type="button" onclick="PlannerBoard.bulkDeleteSelected()"
+                            class="border border-red-700 bg-red-700 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white hover:bg-red-800">
+                        Excluir Selecionados
+                    </button>
+                </div>
+            ` : '';
+
+            if (!estado.posts.length) {
+                container.innerHTML = `
+                    <div class="border borda-fina sup-card">
+                        ${barraCriarLista}
+                        <div class="py-12 text-center">
+                            <p class="text-sm font-semibold">Nenhum post encontrado neste período</p>
+                            <p class="mt-1 text-xs texto-suave">Adicione um post rápido acima ou altere para "Ano Todo".</p>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            const linhasHtml = estado.posts.map(post => {
+                const st = App.statusInfo(post.status);
+                const cAppr = App.approvalInfo(post.copy_status);
+                const iAppr = App.approvalInfo(post.image_status);
+                const dataVal = post.scheduled_at ? String(post.scheduled_at).slice(0, 10) : '';
+                const horaVal = post.scheduled_at ? String(post.scheduled_at).slice(11, 16) : '';
+                const miniatura = post.images && post.images[0]
+                    ? `<img src="${App.escapeHtml(App.assetUrl(post.images[0].file_path))}" alt="" class="h-8 w-8 shrink-0 object-cover sup-sutil cursor-pointer" onclick="PostModal.openById(${post.id})">`
+                    : `<div onclick="PostModal.openById(${post.id})" class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center border borda-fina sup-base text-[10px] texto-suave">—</div>`;
+
+                if (podeCriar) {
+                    return `
+                        <tr class="hover:sup-base">
+                            <td class="px-3 py-2.5 text-center">
+                                <input type="checkbox" class="lst-row-check h-3.5 w-3.5 accent-[#111111]" value="${post.id}" onchange="PlannerBoard.updateBulkSelection()">
+                            </td>
+                            <td class="whitespace-nowrap px-3 py-2.5">
+                                <div class="flex items-center gap-1.5">
+                                    <input type="date" id="lst_date_${post.id}" value="${App.escapeHtml(dataVal)}" class="campo-editorial num-tabular px-2 py-1 text-xs">
+                                    <input type="time" id="lst_time_${post.id}" value="${App.escapeHtml(horaVal)}" class="campo-editorial num-tabular w-20 px-1.5 py-1 text-xs">
+                                </div>
+                            </td>
+                            <td class="min-w-[220px] px-3 py-2.5">
+                                <div class="flex items-center gap-2.5">
+                                    ${miniatura}
+                                    <input type="text" id="lst_title_${post.id}" value="${App.escapeHtml(post.title)}" class="campo-editorial w-full px-2.5 py-1 text-xs font-medium">
+                                </div>
+                            </td>
+                            <td class="whitespace-nowrap px-3 py-2.5">
+                                <select id="lst_type_${post.id}" class="campo-editorial px-2 py-1 text-xs">
+                                    <option value="estatico" ${post.post_type === 'estatico' ? 'selected' : ''}>Estático</option>
+                                    <option value="carrossel" ${post.post_type === 'carrossel' ? 'selected' : ''}>Carrossel</option>
+                                </select>
+                            </td>
+                            <td class="min-w-[140px] px-3 py-2.5">
+                                <input type="text" id="lst_camp_${post.id}" value="${App.escapeHtml(post.campaign || '')}" placeholder="—" class="campo-editorial w-full px-2 py-1 text-xs">
+                            </td>
+                            <td class="whitespace-nowrap px-3 py-2.5">
+                                <span class="inline-flex px-2 py-0.5 text-[10px] font-semibold uppercase ${st.badge}">${st.label}</span>
+                            </td>
+                            <td class="whitespace-nowrap px-3 py-2.5">
+                                <div class="flex items-center gap-1 text-[10px]">
+                                    <span class="px-1.5 py-0.5 font-semibold ${cAppr.cls}">C: ${cAppr.label}</span>
+                                    <span class="px-1.5 py-0.5 font-semibold ${iAppr.cls}">A: ${iAppr.label}</span>
+                                </div>
+                            </td>
+                            <td class="whitespace-nowrap px-3 py-2.5">
+                                <div class="flex items-center gap-1">
+                                    <button type="button" onclick="PlannerBoard.saveListRow(${post.id})" class="btn-primario px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.05em]">Salvar</button>
+                                    <button type="button" onclick="PostModal.openById(${post.id})" class="btn-sutil px-2 py-1 text-[11px] font-semibold" title="Abrir modal completo">Abrir</button>
+                                    <button type="button" onclick="PostModal.duplicateById(${post.id})" class="btn-sutil p-1.5" title="Duplicar post">
+                                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="8" y="8" width="12" height="12"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>
+                                    </button>
+                                    <button type="button" data-title="${App.escapeHtml(post.title)}" onclick="PostModal.deleteById(${post.id}, this.dataset.title)" class="border border-red-700/30 p-1.5 text-red-600 dark:text-red-400 hover:bg-red-700 hover:text-white" title="Excluir post">
+                                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }
+
+                // Visão Lista para Gestor (troca rápida de Status) e outros perfis
+                const celulaStatus = podeAprovar
+                    ? `<select onchange="PlannerBoard.quickChangeStatus(${post.id}, this.value)" class="campo-editorial px-2 py-1 text-xs font-semibold">
+                            ${opcoesStatus.map(([val, lbl]) => `<option value="${val}" ${post.status === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+                       </select>`
+                    : `<span class="inline-flex px-2 py-0.5 text-[10px] font-semibold uppercase ${st.badge}">${st.label}</span>`;
+
+                return `
+                    <tr class="hover:sup-base">
+                        <td class="num-tabular whitespace-nowrap px-3 py-2.5 text-xs texto-sec">${App.escapeHtml(App.formatDateBr(post.scheduled_at))}</td>
+                        <td class="min-w-[220px] px-3 py-2.5">
+                            <div class="flex items-center gap-2.5">
+                                ${miniatura}
+                                <button type="button" onclick="PostModal.openById(${post.id})" class="text-left text-xs font-semibold hover:underline">${App.escapeHtml(post.title)}</button>
+                            </div>
+                        </td>
+                        <td class="whitespace-nowrap px-3 py-2.5 text-xs texto-sec">${post.post_type === 'carrossel' ? `Carrossel (${post.images?.length || 0})` : 'Estático'}</td>
+                        <td class="whitespace-nowrap px-3 py-2.5 text-xs texto-sec">${post.campaign ? App.escapeHtml(post.campaign) : '<span class="texto-suave">—</span>'}</td>
+                        <td class="whitespace-nowrap px-3 py-2.5">${celulaStatus}</td>
+                        <td class="whitespace-nowrap px-3 py-2.5">
+                            <div class="flex items-center gap-1 text-[10px]">
+                                <span class="px-1.5 py-0.5 font-semibold ${cAppr.cls}">C: ${cAppr.label}</span>
+                                <span class="px-1.5 py-0.5 font-semibold ${iAppr.cls}">A: ${iAppr.label}</span>
+                            </div>
+                        </td>
+                        <td class="whitespace-nowrap px-3 py-2.5">
+                            <button type="button" onclick="PostModal.openById(${post.id})" class="btn-sutil px-2.5 py-1 text-[11px] font-semibold">
+                                ${podeAprovar ? 'Revisar' : 'Abrir'}
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            container.innerHTML = `
+                <div class="overflow-x-auto border borda-fina sup-card">
+                    ${barraCriarLista}
+                    <table class="min-w-[980px] w-full divide-y divide-neutral-900/15 dark:divide-neutral-100/15 text-left">
+                        <thead class="sup-base text-[10px] font-semibold uppercase tracking-[0.12em] texto-suave">
+                            <tr>
+                                ${podeCriar ? '<th class="w-9 px-3 py-3 text-center"><input type="checkbox" id="lstCheckAll" class="h-3.5 w-3.5 accent-[#111111]" onchange="PlannerBoard.toggleSelectAllList(this.checked)"></th>' : ''}
+                                <th class="px-3 py-3">Data e Hora</th>
+                                <th class="px-3 py-3">Título / Tema</th>
+                                <th class="px-3 py-3">Formato</th>
+                                <th class="px-3 py-3">Campanha</th>
+                                <th class="px-3 py-3">Status</th>
+                                <th class="px-3 py-3">Aprovação</th>
+                                <th class="px-3 py-3">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-neutral-900/10 dark:divide-neutral-100/10 sup-card">
+                            ${linhasHtml}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+            return;
+        }
 
         if (estado.visao === 'month') {
             const primeiro = new Date(estado.ano, estado.mes - 1, 1);
@@ -1559,10 +1826,145 @@ window.PlannerBoard = (function () {
     }
 
     /** Mostra posts sem data definida (em Idealização) abaixo do calendário. */
+    /** Cria um novo post em Idealização diretamente pela linha superior da Visão Lista. */
+    async function quickCreateFromList(e) {
+        e.preventDefault();
+        const cfg = window.APP_CONFIG || {};
+        const titulo = (document.getElementById('lst_new_title')?.value || '').trim();
+        if (!titulo) return;
+
+        const fd = new FormData();
+        fd.append('csrf_token', cfg.csrfToken);
+        fd.append('action', 'create');
+        fd.append('company_id', String(estado.empresaId));
+        fd.append('title', titulo);
+        fd.append('scheduled_date', document.getElementById('lst_new_date')?.value || '');
+        fd.append('scheduled_time', document.getElementById('lst_new_time')?.value || '18:00');
+        fd.append('post_type', document.getElementById('lst_new_type')?.value || 'estatico');
+        fd.append('campaign', document.getElementById('lst_new_camp')?.value || '');
+        fd.append('save_mode', 'idealizacao');
+
+        try {
+            const res = await fetch(`${cfg.baseUrl}/api/posts.php`, { method: 'POST', body: fd });
+            const data = await res.json();
+            if (!data.ok) {
+                App.toast(data.error || 'Erro ao criar post.', 'erro');
+                return;
+            }
+            App.toast('Post criado em Idealização!', 'sucesso');
+            if (window.AutoSheetsSync) AutoSheetsSync.notifyLocalChange();
+            reload();
+        } catch (err) {
+            App.toast('Falha ao criar post.', 'erro');
+        }
+    }
+
+    function toggleSelectAllList(marcado) {
+        document.querySelectorAll('.lst-row-check').forEach(chk => { chk.checked = marcado; });
+        updateBulkSelection();
+    }
+
+    function updateBulkSelection() {
+        const selecionados = Array.from(document.querySelectorAll('.lst-row-check:checked'));
+        const bar = document.getElementById('listBulkBar');
+        const lbl = document.getElementById('listBulkCount');
+        if (!bar) return;
+        bar.classList.toggle('hidden', selecionados.length === 0);
+        bar.classList.toggle('flex', selecionados.length > 0);
+        if (lbl) lbl.textContent = `${selecionados.length} post(s) selecionado(s)`;
+    }
+
+    async function bulkDeleteSelected() {
+        const ids = Array.from(document.querySelectorAll('.lst-row-check:checked')).map(c => c.value);
+        if (!ids.length) return;
+        if (!confirm(`Deseja realmente excluir ${ids.length} post(s) selecionado(s)?`)) return;
+
+        const cfg = window.APP_CONFIG || {};
+        const fd = new FormData();
+        fd.append('csrf_token', cfg.csrfToken);
+        fd.append('action', 'bulk_delete');
+        fd.append('ids', ids.join(','));
+
+        try {
+            const res = await fetch(`${cfg.baseUrl}/api/posts.php`, { method: 'POST', body: fd });
+            const data = await res.json();
+            if (!data.ok) {
+                App.toast(data.error || 'Erro ao excluir posts.', 'erro');
+                return;
+            }
+            App.toast(data.message || 'Posts excluídos!', 'sucesso');
+            if (window.AutoSheetsSync) AutoSheetsSync.notifyLocalChange();
+            reload();
+        } catch (err) {
+            App.toast('Falha ao excluir posts.', 'erro');
+        }
+    }
+
+    /** Salva edição rápida feita diretamente na linha da Visão Lista (Social Media). */
+    async function saveListRow(postId) {
+        const cfg = window.APP_CONFIG || {};
+        const fd = new FormData();
+        fd.append('csrf_token', cfg.csrfToken);
+        fd.append('action', 'quick_update');
+        fd.append('id', String(postId));
+        fd.append('title', document.getElementById(`lst_title_${postId}`)?.value || '');
+        fd.append('scheduled_date', document.getElementById(`lst_date_${postId}`)?.value || '');
+        fd.append('scheduled_time', document.getElementById(`lst_time_${postId}`)?.value || '');
+        fd.append('post_type', document.getElementById(`lst_type_${postId}`)?.value || 'estatico');
+        fd.append('campaign', document.getElementById(`lst_camp_${postId}`)?.value || '');
+
+        try {
+            const res = await fetch(`${cfg.baseUrl}/api/posts.php`, { method: 'POST', body: fd });
+            const data = await res.json();
+            if (!data.ok) {
+                App.toast(data.error || 'Erro ao salvar linha.', 'erro');
+                return;
+            }
+            App.toast(data.message || 'Alterações salvas!', 'sucesso');
+            if (window.AutoSheetsSync) AutoSheetsSync.notifyLocalChange();
+            reload();
+        } catch (err) {
+            App.toast('Falha ao salvar linha.', 'erro');
+        }
+    }
+
+    /** Altera status diretamente na linha da Visão Lista (Gestor). */
+    async function quickChangeStatus(postId, novoStatus) {
+        const cfg = window.APP_CONFIG || {};
+        try {
+            const res = await fetch(`${cfg.baseUrl}/api/approvals.php`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    csrf_token: cfg.csrfToken,
+                    action: 'set_status',
+                    post_id: postId,
+                    status: novoStatus,
+                }),
+            });
+            const data = await res.json();
+            if (!data.ok) {
+                App.toast(data.error || 'Erro ao atualizar status.', 'erro');
+                return;
+            }
+            App.toast(data.message || 'Status atualizado!', 'sucesso');
+            if (window.AutoSheetsSync) AutoSheetsSync.notifyLocalChange();
+            reload();
+        } catch (err) {
+            App.toast('Falha ao atualizar status.', 'erro');
+        }
+    }
+
     function renderizarBandejaSemData() {
         const bandeja = document.getElementById('unscheduledTray');
         const lista = document.getElementById('unscheduledList');
         if (!bandeja || !lista) return;
+
+        // Na visão Lista os posts sem data já aparecem diretamente na tabela
+        if (estado.visao === 'list') {
+            bandeja.classList.add('hidden');
+            return;
+        }
 
         const { semData } = agruparPorData();
         if (!semData.length) {
@@ -1589,6 +1991,7 @@ window.PlannerBoard = (function () {
     return {
         init,
         setView,
+        setListScope,
         setMonth,
         changeYear,
         navigate,
@@ -1596,6 +1999,12 @@ window.PlannerBoard = (function () {
         applyFilters,
         applyFiltersDebounced,
         clearFilters,
+        saveListRow,
+        quickCreateFromList,
+        toggleSelectAllList,
+        updateBulkSelection,
+        bulkDeleteSelected,
+        quickChangeStatus,
         reload,
     };
 })();

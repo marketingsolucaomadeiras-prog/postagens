@@ -138,11 +138,18 @@
                     </div>
 
                     <div class="flex flex-wrap items-center justify-between gap-2 border-t borda-fina pt-4">
-                        <button type="button" id="btnDeletePost" onclick="PostModal.removePost()"
-                                class="hidden items-center gap-1.5 border border-red-700/40 px-3 py-2 text-xs font-semibold uppercase tracking-[0.06em] text-red-600 dark:text-red-400 transition hover:bg-red-700 hover:text-white">
-                            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
-                            <span>Excluir</span>
-                        </button>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" id="btnDeletePost" onclick="PostModal.removePost()"
+                                    class="hidden items-center gap-1.5 border border-red-700/40 px-3 py-2 text-xs font-semibold uppercase tracking-[0.06em] text-red-600 dark:text-red-400 transition hover:bg-red-700 hover:text-white">
+                                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+                                <span>Excluir</span>
+                            </button>
+                            <button type="button" id="btnDuplicatePost" onclick="PostModal.duplicatePost()"
+                                    class="btn-sutil hidden items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-[0.06em]">
+                                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="9" width="13" height="13"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
+                                <span>Duplicar</span>
+                            </button>
+                        </div>
                         <div class="ml-auto flex flex-wrap gap-2">
                             <button type="button" onclick="PostModal.submitWithMode('idealizacao')"
                                     class="btn-sutil px-4 py-2 text-xs font-semibold uppercase tracking-[0.06em]">
@@ -459,7 +466,7 @@
 <!-- Container de Notificações Toast -->
 <div id="toastContainer" class="pointer-events-none fixed bottom-4 right-4 z-[60] flex flex-col gap-2"></div>
 
-<script src="<?= e(BASE_URL) ?>/assets/js/app.js"></script>
-<script src="<?= e(BASE_URL) ?>/assets/js/planner.js"></script>
+<script src="<?= e(BASE_URL) ?>/assets/js/app.js?v=<?= (int) @filemtime(BASE_PATH . '/assets/js/app.js') ?>"></script>
+<script src="<?= e(BASE_URL) ?>/assets/js/planner.js?v=<?= (int) @filemtime(BASE_PATH . '/assets/js/planner.js') ?>"></script>
 </body>
 </html>

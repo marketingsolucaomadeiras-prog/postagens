@@ -5,6 +5,7 @@
 
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/google_sheets_lib.php';
 
 $user = requireAuth(true);
 $pdo = getDB();
@@ -135,6 +136,8 @@ try {
             $commentMsg,
         ]);
 
+        marcarSyncSheetsPendente($pdo);
+
         $fresh = fetchPostFull($pdo, $postId);
         jsonResponse([
             'ok' => true,
@@ -173,6 +176,8 @@ try {
             VALUES (?, ?, 'geral', 'aprovacao', ?)
         ")->execute([$postId, $user['id'], $msg]);
 
+        marcarSyncSheetsPendente($pdo);
+
         $fresh = fetchPostFull($pdo, $postId);
         jsonResponse(['ok' => true, 'message' => $msg, 'post' => $fresh]);
     }
@@ -196,6 +201,8 @@ try {
             INSERT INTO post_comments (post_id, user_id, target_type, action_type, message)
             VALUES (?, ?, 'geral', 'status', ?)
         ")->execute([$postId, $user['id'], "Status alterado para: {$label}."]);
+
+        marcarSyncSheetsPendente($pdo);
 
         $fresh = fetchPostFull($pdo, $postId);
         jsonResponse(['ok' => true, 'message' => "Status atualizado para {$label}.", 'post' => $fresh]);

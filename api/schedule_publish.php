@@ -10,6 +10,7 @@
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/social_publisher.php';
+require_once __DIR__ . '/../includes/google_sheets_lib.php';
 
 $usuario = requireAuth(true);
 $pdo = getDB();
@@ -56,6 +57,7 @@ $postCompleto = getPostsWithRelations($pdo, [$postBruto])[0];
 try {
     if ($acao === 'cancel') {
         cancelarProgramacaoOficial($pdo, $postCompleto, (int) $usuario['id']);
+        marcarSyncSheetsPendente($pdo);
         $atualizado = buscarPostAtualizado($pdo, $postId);
         jsonResponse([
             'ok' => true,
@@ -71,6 +73,7 @@ try {
         }
 
         $resultado = processarProgramacaoOficial($pdo, $postCompleto, $redes, (int) $usuario['id']);
+        marcarSyncSheetsPendente($pdo);
         $atualizado = buscarPostAtualizado($pdo, $postId);
 
         jsonResponse([

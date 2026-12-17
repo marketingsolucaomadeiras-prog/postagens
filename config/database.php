@@ -5,12 +5,12 @@
 
 require_once __DIR__ . '/config.php';
 
+$GLOBALS['__PLANNER_PDO'] = null;
+
 function getDB(): PDO
 {
-    static $pdo = null;
-
-    if ($pdo !== null) {
-        return $pdo;
+    if ($GLOBALS['__PLANNER_PDO'] instanceof PDO) {
+        return $GLOBALS['__PLANNER_PDO'];
     }
 
     if (DB_DRIVER === 'mysql') {
@@ -25,6 +25,7 @@ function getDB(): PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
+        $GLOBALS['__PLANNER_PDO'] = $pdo;
         return $pdo;
     }
 
@@ -49,7 +50,27 @@ function getDB(): PDO
         }
     }
 
+    $GLOBALS['__PLANNER_PDO'] = $pdo;
     return $pdo;
+}
+
+/**
+ * Encerra e libera o handle da conexão PDO (essencial no Windows antes de excluir o arquivo SQLite).
+ */
+function closeDB(): void
+{
+    if ($GLOBALS['__PLANNER_PDO'] instanceof PDO) {
+        if (DB_DRIVER === 'sqlite') {
+            try {
+                $GLOBALS['__PLANNER_PDO']->exec('PRAGMA wal_checkpoint(TRUNCATE);');
+            } catch (Throwable $e) {
+            }
+        }
+        $GLOBALS['__PLANNER_PDO'] = null;
+    }
+    if (function_exists('gc_collect_cycles')) {
+        gc_collect_cycles();
+    }
 }
 
 /**
@@ -97,6 +118,7 @@ function ensureSQLiteMigrations(PDO $pdo): void
                     publish_targets TEXT DEFAULT NULL,
                     official_scheduled_at TEXT DEFAULT NULL,
                     official_scheduled_by INTEGER DEFAULT NULL,
+                    external_ref TEXT DEFAULT NULL,
                     created_by INTEGER DEFAULT NULL,
                     updated_by INTEGER DEFAULT NULL,
                     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
@@ -111,13 +133,13 @@ function ensureSQLiteMigrations(PDO $pdo): void
                 INSERT INTO posts_migrated (
                     id, company_id, title, copy, post_type, scheduled_at, campaign,
                     status, copy_status, copy_feedback, image_status, image_feedback,
-                    publish_targets, official_scheduled_at, official_scheduled_by,
+                    publish_targets, official_scheduled_at, official_scheduled_by, external_ref,
                     created_by, updated_by, created_at, updated_at
                 )
                 SELECT
                     id, company_id, title, copy, post_type, scheduled_at, campaign,
                     status, copy_status, copy_feedback, image_status, image_feedback,
-                    publish_targets, official_scheduled_at, official_scheduled_by,
+                    publish_targets, official_scheduled_at, official_scheduled_by, external_ref,
                     created_by, updated_by, created_at, updated_at
                 FROM posts;
             ");

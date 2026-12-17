@@ -30,7 +30,7 @@ $tituloApp = 'Planner';
             } catch (e) {}
         })();
     </script>
-    <link rel="stylesheet" href="<?= e(BASE_URL) ?>/assets/css/tailwind.css">
+    <link rel="stylesheet" href="<?= e(BASE_URL) ?>/assets/css/tailwind.css?v=<?= (int) @filemtime(BASE_PATH . '/assets/css/tailwind.css') ?>">
     <script>
         // Dados globais da sessão e das 4 empresas
         window.APP_CONFIG = {
@@ -44,7 +44,15 @@ $tituloApp = 'Planner';
                 'canApprove' => canApprovePosts($currentUser),
                 'canAdmin' => canManageSystem($currentUser),
             ], JSON_UNESCAPED_UNICODE) ?>,
-            companies: <?= json_encode($companies, JSON_UNESCAPED_UNICODE) ?>
+            companies: <?= json_encode($companies, JSON_UNESCAPED_UNICODE) ?>,
+            activePage: <?= json_encode($activePage) ?>,
+            googleSheets: <?= json_encode([
+                'autoSync' => ($systemSettings['gsheets_auto_sync'] ?? '0') === '1',
+                'interval' => max(10, (int) ($systemSettings['gsheets_sync_interval'] ?? 15)),
+                'hasPull' => trim((string) ($systemSettings['gsheets_url'] ?? '')) !== '',
+                'hasPush' => trim((string) ($systemSettings['gsheets_webhook_url'] ?? '')) !== '',
+                'lastSync' => (string) ($systemSettings['gsheets_last_sync'] ?? ''),
+            ], JSON_UNESCAPED_UNICODE) ?>
         };
 
         /** Alterna entre modo claro e modo escuro salvando a preferência no navegador. */
@@ -115,12 +123,10 @@ $tituloApp = 'Planner';
                     <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
                     <span>Dashboard</span>
                 </a>
-                <?php if (canCreatePosts($currentUser)): ?>
                 <a href="<?= e(BASE_URL) ?>/importar.php" class="flex items-center gap-3 py-2.5 text-sm font-medium <?= $activePage === 'importar' ? 'text-[#D92B2B] font-semibold' : '' ?>">
                     <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
-                    <span>Importar CSV</span>
+                    <span>Planilhas &amp; Sync</span>
                 </a>
-                <?php endif; ?>
                 <?php if (canManageSystem($currentUser)): ?>
                 <a href="<?= e(BASE_URL) ?>/admin.php" class="flex items-center gap-3 py-2.5 text-sm font-medium <?= $activePage === 'admin' ? 'text-[#D92B2B] font-semibold' : '' ?>">
                     <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="currentColor"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="currentColor"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="currentColor"/></svg>
@@ -197,6 +203,20 @@ $tituloApp = 'Planner';
             </a>
 
             <div class="flex items-center gap-2 sm:gap-3">
+                <?php
+                    $gsAutoAtivoHeader = ($systemSettings['gsheets_auto_sync'] ?? '0') === '1'
+                        && (trim((string) ($systemSettings['gsheets_url'] ?? '')) !== '' || trim((string) ($systemSettings['gsheets_webhook_url'] ?? '')) !== '');
+                    $gsLastSyncHeader = (string) ($systemSettings['gsheets_last_sync'] ?? '');
+                ?>
+                <button type="button"
+                        id="topAutoSyncPill"
+                        onclick="window.AutoSheetsSync && AutoSheetsSync.syncNow()"
+                        title="<?= $gsLastSyncHeader !== '' ? 'Sincronização em tempo real ativa — última sync: ' . e($gsLastSyncHeader) . ' (clique para sincronizar agora)' : 'Sincronização em tempo real ativa (clique para sincronizar agora)' ?>"
+                        class="<?= $gsAutoAtivoHeader ? 'inline-flex' : 'hidden' ?> items-center gap-1.5 border borda-fina sup-card px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] texto-sec transition hover:borda-media hover:texto-principal">
+                    <span id="topAutoSyncDot" class="h-2 w-2 rounded-full bg-emerald-600 animate-pulse"></span>
+                    <span id="topAutoSyncText" class="hidden sm:inline">Sheets Live</span>
+                </button>
+
                 <?php if (canCreatePosts($currentUser)): ?>
                     <button type="button"
                             onclick="PostModal.openNew(<?= (int) ($activeCompanyId ?: ($companies[0]['id'] ?? 1)) ?>)"
@@ -275,21 +295,17 @@ $tituloApp = 'Planner';
                     </a>
                 <?php endforeach; ?>
 
-                <?php if (canCreatePosts($currentUser) || canManageSystem($currentUser)): ?>
-                    <span class="my-3 hidden w-px shrink-0 bg-neutral-900/15 dark:bg-neutral-100/15 md:block" aria-hidden="true"></span>
-                <?php endif; ?>
+                <span class="my-3 hidden w-px shrink-0 bg-neutral-900/15 dark:bg-neutral-100/15 md:block" aria-hidden="true"></span>
 
-                <?php if (canCreatePosts($currentUser)): ?>
-                    <?php $abaCsv = ($activePage === 'importar'); ?>
-                    <a href="<?= e(BASE_URL) ?>/importar.php"
-                       class="relative hidden shrink-0 items-center gap-1.5 py-3 text-xs font-semibold uppercase tracking-[0.09em] transition md:flex <?= $abaCsv ? 'texto-principal' : 'texto-suave hover:texto-principal' ?>">
-                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
-                        <span>Importar CSV</span>
-                        <?php if ($abaCsv): ?>
-                            <span class="absolute inset-x-0 bottom-0 h-[2px] bg-[#D92B2B]"></span>
-                        <?php endif; ?>
-                    </a>
-                <?php endif; ?>
+                <?php $abaCsv = ($activePage === 'importar'); ?>
+                <a href="<?= e(BASE_URL) ?>/importar.php"
+                   class="relative hidden shrink-0 items-center gap-1.5 py-3 text-xs font-semibold uppercase tracking-[0.09em] transition md:flex <?= $abaCsv ? 'texto-principal' : 'texto-suave hover:texto-principal' ?>">
+                    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+                    <span>Planilhas &amp; Sync</span>
+                    <?php if ($abaCsv): ?>
+                        <span class="absolute inset-x-0 bottom-0 h-[2px] bg-[#D92B2B]"></span>
+                    <?php endif; ?>
+                </a>
 
                 <?php if (canManageSystem($currentUser)): ?>
                     <?php $abaAdmin = ($activePage === 'admin'); ?>

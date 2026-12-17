@@ -1,20 +1,20 @@
 <?php
 /**
- * API de Sincronização Online com Google Sheets:
- * - save_config  : salva URL da planilha do Google Sheets e Webhook opcional (Apps Script)
- * - preview_pull : baixa o CSV direto da planilha online do Google Sheets e pré-visualiza mudanças
- * - pull         : sincroniza Google Sheets -> Banco de Dados (cria novos e atualiza existentes)
- * - push         : envia os posts do Banco de Dados -> Google Sheets via Webhook Apps Script
+ * API de Sincronização Bidirecional em Tempo Real com Google Sheets:
+ * - save_config  : salva URL da planilha, Webhook Apps Script e preferências de tempo real
+ * - preview_pull : baixa o CSV do Google Sheets e pré-visualiza mudanças
+ * - pull         : sincronização manual Google Sheets -> Banco de Dados
+ * - push         : envio manual Banco de Dados -> Google Sheets via Webhook Apps Script
+ * - auto_push    : envio imediato em segundo plano disparado após alterações locais no Planner
+ * - auto_sync    : ciclo automático bidirecional (prioriza push pendente e detecta edições na planilha)
  */
 
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/csv_sync_helper.php';
+require_once __DIR__ . '/../includes/google_sheets_lib.php';
 
 $usuario = requireAuth(true);
-if (!canCreatePosts($usuario) && !canManageSystem($usuario)) {
-    jsonResponse(['ok' => false, 'error' => 'Apenas Social Media ou Administrador podem sincronizar com Google Sheets.'], 403);
-}
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     jsonResponse(['ok' => false, 'error' => 'Método não permitido.'], 405);
@@ -28,58 +28,107 @@ if (!verifyCsrf($csrf)) {
 $pdo = getDB();
 $acao = trim((string) ($_POST['action'] ?? 'preview_pull'));
 
+// Ações de configuração e sincronização manual exigem Social Media ou Admin;
+// auto_sync / auto_push funcionam para qualquer usuário autenticado quando a sync automática está ligada.
+$acoesRestritas = ['save_config', 'preview_pull', 'pull', 'push'];
+if (in_array($acao, $acoesRestritas, true) && !canCreatePosts($usuario) && !canManageSystem($usuario)) {
+    jsonResponse(['ok' => false, 'error' => 'Apenas Social Media ou Administrador podem configurar ou forçar a sincronização com Google Sheets.'], 403);
+}
+
 try {
-    // 1. Salvar configuração da planilha online
+    // -------------------------------------------------------------------------
+    // 1. SALVAR CONFIGURAÇÕES (INCLUINDO TEMPO REAL BIDIRECIONAL)
+    // -------------------------------------------------------------------------
     if ($acao === 'save_config') {
         $urlPlanilha = trim((string) ($_POST['gsheets_url'] ?? ''));
         $urlWebhook = trim((string) ($_POST['gsheets_webhook_url'] ?? ''));
         $empPadrao = (string) ((int) ($_POST['gsheets_default_company'] ?? 0));
         $anoPadrao = (string) ((int) ($_POST['gsheets_default_year'] ?? date('Y')));
+        $autoSync = (!empty($_POST['gsheets_auto_sync']) && $_POST['gsheets_auto_sync'] !== '0') ? '1' : '0';
+        $intervalo = (int) ($_POST['gsheets_sync_interval'] ?? 15);
+        if (!in_array($intervalo, [10, 15, 30, 60], true)) {
+            $intervalo = 15;
+        }
+        $syncDeletes = (!empty($_POST['gsheets_sync_deletes']) && $_POST['gsheets_sync_deletes'] !== '0') ? '1' : '0';
 
         if ($urlPlanilha !== '' && converterUrlGoogleSheetsParaCsv($urlPlanilha) === null) {
             jsonResponse([
                 'ok' => false,
-                'error' => 'Link do Google Sheets inválido. Cole o link da planilha (docs.google.com/spreadsheets/d/...).',
-            ], 400);
+                'error' => 'Link do Google Sheets inválido. Cole o link da planilha (ex: https://docs.google.com/spreadsheets/d/.../edit ou link "Publicar na Web").',
+            ], 200);
+        }
+
+        $webhookNormalizado = '';
+        if ($urlWebhook !== '') {
+            $webhookNormalizado = normalizarUrlAppsScript($urlWebhook) ?? '';
+            if ($webhookNormalizado === '') {
+                jsonResponse([
+                    'ok' => false,
+                    'error' => 'Link do Webhook Apps Script inválido. Ele deve começar com https://script.google.com/macros/s/.../exec',
+                ], 200);
+            }
+        }
+
+        if ($autoSync === '1' && $urlPlanilha === '' && $webhookNormalizado === '') {
+            jsonResponse([
+                'ok' => false,
+                'error' => 'Para ativar a sincronização em tempo real, informe pelo menos o Link da Planilha Google Sheets (e o Webhook Apps Script para sincronizar Banco → Planilha).',
+            ], 200);
         }
 
         salvarConfiguracoesSync($pdo, [
             'gsheets_url' => $urlPlanilha,
-            'gsheets_webhook_url' => $urlWebhook,
+            'gsheets_webhook_url' => $webhookNormalizado,
             'gsheets_default_company' => $empPadrao,
             'gsheets_default_year' => $anoPadrao,
+            'gsheets_auto_sync' => $autoSync,
+            'gsheets_sync_interval' => (string) $intervalo,
+            'gsheets_sync_deletes' => $syncDeletes,
         ]);
 
-        jsonResponse(['ok' => true, 'message' => 'Configuração do Google Sheets salva!']);
+        jsonResponse([
+            'ok' => true,
+            'auto_sync' => $autoSync === '1',
+            'interval' => $intervalo,
+            'has_pull' => $urlPlanilha !== '',
+            'has_push' => $webhookNormalizado !== '',
+            'message' => $autoSync === '1'
+                ? "Configuração salva! Sincronização em tempo real ativada (a cada {$intervalo}s)."
+                : 'Configuração do Google Sheets salva!',
+        ]);
     }
 
-    // 2. Pré-visualizar ou Sincronizar (Google Sheets -> Banco de Dados)
+    // -------------------------------------------------------------------------
+    // 2. PRÉ-VISUALIZAR OU SINCRONIZAR MANUALMENTE (SHEETS -> BANCO)
+    // -------------------------------------------------------------------------
     if ($acao === 'preview_pull' || $acao === 'pull') {
         $settings = getSystemSettings();
         $urlPlanilha = trim((string) ($_POST['gsheets_url'] ?? ($settings['gsheets_url'] ?? '')));
         $empPadrao = (int) ($_POST['gsheets_default_company'] ?? ($settings['gsheets_default_company'] ?? 0));
         $anoPadrao = (int) ($_POST['gsheets_default_year'] ?? ($settings['gsheets_default_year'] ?? date('Y')));
+        $syncDeletes = isset($_POST['gsheets_sync_deletes'])
+            ? ($_POST['gsheets_sync_deletes'] === '1')
+            : (($settings['gsheets_sync_deletes'] ?? '0') === '1');
 
         if ($urlPlanilha === '') {
-            jsonResponse(['ok' => false, 'error' => 'Informe a URL da planilha do Google Sheets primeiro.'], 400);
+            jsonResponse(['ok' => false, 'error' => 'Informe o link da planilha do Google Sheets primeiro.'], 200);
         }
 
         $csvUrl = converterUrlGoogleSheetsParaCsv($urlPlanilha);
         if (!$csvUrl) {
             jsonResponse([
                 'ok' => false,
-                'error' => 'URL inválida. Use o link de uma planilha do Google Sheets (ex: https://docs.google.com/spreadsheets/d/.../edit#gid=0).',
-            ], 400);
+                'error' => 'URL inválida. Cole o link completo da planilha do Google Sheets (ex: https://docs.google.com/spreadsheets/d/.../edit ou o link de "Publicar na Web").',
+            ], 200);
         }
 
-        $conteudoCsv = baixarConteudoRemoto($csvUrl);
+        $conteudoCsv = baixarPlanilhaGoogleSheets($urlPlanilha, $csvUrl);
 
-        // Se o Google retornou página HTML de login, orienta sobre permissão de leitura
-        if (stripos(ltrim($conteudoCsv), '<!DOCTYPE html') === 0 || stripos(ltrim($conteudoCsv), '<html') === 0) {
+        if (conteudoPareceHtml($conteudoCsv)) {
             jsonResponse([
                 'ok' => false,
-                'error' => 'A planilha parece estar privada. No Google Sheets, clique em "Compartilhar" e altere para "Qualquer pessoa com o link pode ver" (ou use Arquivo > Compartilhar > Publicar na Web como CSV).',
-            ], 400);
+                'error' => 'A planilha está privada ou exige login do Google. No Google Sheets, clique em "Compartilhar" → "Acesso geral" → "Qualquer pessoa com o link (Leitor)" — ou use Arquivo → Compartilhar → Publicar na Web (CSV).',
+            ], 200);
         }
 
         $analise = analisarConteudoCsv($pdo, $conteudoCsv, [
@@ -92,210 +141,275 @@ try {
             jsonResponse(array_merge(['ok' => true, 'csv_url' => $csvUrl], $analise));
         }
 
-        // Grava (cria novos + atualiza existentes)
-        $res = persistirLinhasNoBanco($pdo, $analise['rows'], (int) $usuario['id'], true);
+        $res = persistirLinhasNoBanco($pdo, $analise['rows'], (int) $usuario['id'], true, [
+            'sync_deletes' => $syncDeletes,
+            'company_scope_id' => $empPadrao,
+            'total_errors' => (int) ($analise['errors'] ?? 0),
+        ]);
+
+        $agoraFmt = date('d/m/Y H:i:s');
+        $agoraIso = date('Y-m-d H:i:s');
         salvarConfiguracoesSync($pdo, [
             'gsheets_url' => $urlPlanilha,
             'gsheets_default_company' => (string) $empPadrao,
             'gsheets_default_year' => (string) $anoPadrao,
-            'gsheets_last_sync' => date('d/m/Y H:i'),
+            'gsheets_last_csv_hash' => hash('sha256', trim($conteudoCsv)),
+            'gsheets_row_hashes' => json_encode($res['row_hashes'] ?? [], JSON_UNESCAPED_UNICODE),
+            'gsheets_last_sync' => $agoraFmt,
+            'gsheets_last_sync_iso' => $agoraIso,
+            'gsheets_pending_push' => '0',
         ]);
+
+        $partes = [];
+        if ($res['created'] > 0) $partes[] = "{$res['created']} novo(s)";
+        if ($res['updated'] > 0) $partes[] = "{$res['updated']} atualizado(s)";
+        if ($res['deleted'] > 0) $partes[] = "{$res['deleted']} removido(s)";
+        $resumoTxt = empty($partes) ? 'Tudo já estava sincronizado (nenhuma diferença encontrada).' : ('Sincronização concluída: ' . implode(', ', $partes) . '.');
 
         jsonResponse([
             'ok' => true,
             'created' => $res['created'],
             'updated' => $res['updated'],
+            'deleted' => $res['deleted'],
+            'unchanged' => $res['unchanged'],
             'skipped' => $res['skipped'],
-            'last_sync' => date('d/m/Y H:i'),
-            'message' => "Sincronização concluída! {$res['created']} novo(s) e {$res['updated']} atualizado(s) no banco.",
+            'last_sync' => $agoraFmt,
+            'message' => $resumoTxt,
         ]);
     }
 
-    // 3. Enviar Banco de Dados -> Google Sheets (via Webhook Apps Script)
+    // -------------------------------------------------------------------------
+    // 3. ENVIAR MANUALMENTE (BANCO -> GOOGLE SHEETS)
+    // -------------------------------------------------------------------------
     if ($acao === 'push') {
         $settings = getSystemSettings();
-        $webhookUrl = trim((string) ($_POST['gsheets_webhook_url'] ?? ($settings['gsheets_webhook_url'] ?? '')));
-        $empFiltro = (int) ($_POST['gsheets_default_company'] ?? 0);
+        $webhookBruto = trim((string) ($_POST['gsheets_webhook_url'] ?? ($settings['gsheets_webhook_url'] ?? '')));
+        $webhookUrl = normalizarUrlAppsScript($webhookBruto);
+        $gsUrl = trim((string) ($_POST['gsheets_url'] ?? ($settings['gsheets_url'] ?? '')));
+        $empFiltro = (int) ($_POST['gsheets_default_company'] ?? ($settings['gsheets_default_company'] ?? 0));
 
-        if ($webhookUrl === '' || !preg_match('#^https://script\.google\.com/macros/s/#i', $webhookUrl)) {
+        if (!$webhookUrl) {
             jsonResponse([
                 'ok' => false,
-                'error' => 'Para enviar dados do Planner para o Google Sheets, informe uma URL válida de Web App do Google Apps Script (https://script.google.com/macros/s/...). Veja o passo a passo abaixo.',
-            ], 400);
+                'error' => 'Para enviar dados do Planner para o Google Sheets, informe uma URL válida de Web App do Google Apps Script (https://script.google.com/macros/s/.../exec). Abra o bloco "Código do Google Apps Script" abaixo para configurar.',
+            ], 200);
         }
 
-        $sql = '
-            SELECT p.*, c.name AS company_name
-            FROM posts p
-            JOIN companies c ON c.id = p.company_id
-        ';
-        $params = [];
-        if ($empFiltro > 0) {
-            $sql .= ' WHERE p.company_id = ?';
-            $params[] = $empFiltro;
-        }
-        $sql .= ' ORDER BY CASE WHEN p.scheduled_at IS NULL THEN 1 ELSE 0 END, p.scheduled_at ASC, p.id ASC';
-
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        $posts = $stmt->fetchAll();
-
-        $mesesPt = monthNamesPt();
-        $linhasExport = [];
-        foreach ($posts as $p) {
-            $dataCol = '';
-            $horaCol = '';
-            $mesCol = 'Sem data';
-            if (!empty($p['scheduled_at'])) {
-                $partes = preg_split('/[ T]/', (string) $p['scheduled_at']);
-                $dataCol = $partes[0] ?? '';
-                $horaCol = isset($partes[1]) ? substr($partes[1], 0, 5) : '';
-                $pedacos = explode('-', $dataCol);
-                if (count($pedacos) === 3) {
-                    $mesCol = ($mesesPt[(int) $pedacos[1]] ?? $pedacos[1]) . '/' . $pedacos[0];
-                }
-            }
-            $linhasExport[] = [
-                'Codigo' => !empty($p['external_ref']) ? (string) $p['external_ref'] : ('ID-' . $p['id']),
-                'ID' => (int) $p['id'],
-                'Titulo' => (string) $p['title'],
-                'Empresa' => (string) $p['company_name'],
-                'Tipo' => $p['post_type'] === 'carrossel' ? 'Carrossel' : 'Estático',
-                'Mes' => $mesCol,
-                'Data' => $dataCol,
-                'Hora' => $horaCol,
-                'Campanha' => (string) ($p['campaign'] ?? ''),
-                'Status' => statusMeta((string) $p['status'])['label'],
-                'Copy' => (string) ($p['copy'] ?? ''),
-            ];
-        }
-
-        enviarJsonWebhook($webhookUrl, ['posts' => $linhasExport]);
-        salvarConfiguracoesSync($pdo, [
-            'gsheets_webhook_url' => $webhookUrl,
-            'gsheets_last_sync' => date('d/m/Y H:i'),
-        ]);
+        $resPush = executarPushBancoParaSheets($pdo, $webhookUrl, $empFiltro, $gsUrl);
 
         jsonResponse([
             'ok' => true,
-            'pushed' => count($linhasExport),
-            'last_sync' => date('d/m/Y H:i'),
-            'message' => count($linhasExport) . ' post(s) enviado(s) para o Google Sheets com sucesso!',
+            'pushed' => $resPush['pushed'],
+            'last_sync' => $resPush['last_sync'],
+            'message' => $resPush['pushed'] . ' post(s) enviado(s) para o Google Sheets com sucesso!',
         ]);
     }
 
-    jsonResponse(['ok' => false, 'error' => 'Ação inválida.'], 400);
+    // -------------------------------------------------------------------------
+    // 4. AUTO-PUSH IMEDIATO (BANCO -> SHEETS APÓS QUALQUER ALTERAÇÃO NO PLANNER)
+    // -------------------------------------------------------------------------
+    if ($acao === 'auto_push') {
+        $settings = getSystemSettings();
+        $autoAtivo = ($settings['gsheets_auto_sync'] ?? '0') === '1';
+        $webhookUrl = normalizarUrlAppsScript((string) ($settings['gsheets_webhook_url'] ?? ''));
+        $gsUrl = trim((string) ($settings['gsheets_url'] ?? ''));
+        $empFiltro = (int) ($settings['gsheets_default_company'] ?? 0);
+
+        if (!$autoAtivo || !$webhookUrl) {
+            jsonResponse(['ok' => true, 'skipped' => true, 'reason' => 'Auto-push não configurado']);
+        }
+
+        $lock = adquirirTravaSync();
+        if (!$lock) {
+            jsonResponse(['ok' => true, 'busy' => true]);
+        }
+        try {
+            $resPush = executarPushBancoParaSheets($pdo, $webhookUrl, $empFiltro, $gsUrl);
+            jsonResponse([
+                'ok' => true,
+                'direction' => 'push',
+                'pushed' => $resPush['pushed'],
+                'last_sync' => $resPush['last_sync'],
+            ]);
+        } finally {
+            liberarTravaSync($lock);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. AUTO-SYNC BIDIRECIONAL EM TEMPO REAL (POLLING PERIÓDICO + FOCO DE ABA)
+    // -------------------------------------------------------------------------
+    if ($acao === 'auto_sync') {
+        $settings = getSystemSettings();
+        $autoAtivo = ($settings['gsheets_auto_sync'] ?? '0') === '1';
+        $forcar = !empty($_POST['force']) && $_POST['force'] !== '0';
+
+        if (!$autoAtivo && !$forcar) {
+            jsonResponse(['ok' => true, 'disabled' => true]);
+        }
+
+        $gsUrl = trim((string) ($settings['gsheets_url'] ?? ''));
+        $webhookUrl = normalizarUrlAppsScript((string) ($settings['gsheets_webhook_url'] ?? ''));
+        $empPadrao = (int) ($settings['gsheets_default_company'] ?? 0);
+        $anoPadrao = (int) ($settings['gsheets_default_year'] ?? date('Y'));
+        $syncDeletes = ($settings['gsheets_sync_deletes'] ?? '0') === '1';
+        $pendingPush = ($settings['gsheets_pending_push'] ?? '0') === '1';
+
+        if ($gsUrl === '' && !$webhookUrl) {
+            jsonResponse(['ok' => true, 'disabled' => true]);
+        }
+
+        $lock = adquirirTravaSync();
+        if (!$lock) {
+            jsonResponse(['ok' => true, 'busy' => true]);
+        }
+
+        try {
+            $hashesAnteriores = json_decode((string) ($settings['gsheets_row_hashes'] ?? '{}'), true);
+            if (!is_array($hashesAnteriores)) {
+                $hashesAnteriores = [];
+            }
+            $ultimaSyncIso = trim((string) ($settings['gsheets_last_sync_iso'] ?? ''));
+
+            $criados = 0;
+            $atualizados = 0;
+            $removidos = 0;
+            $semAlteracao = 0;
+            $preservadosLocais = 0;
+            $precisaPushRetorno = false;
+            $pushed = 0;
+            $direcaoFinal = 'none';
+
+            // -----------------------------------------------------------------
+            // ETAPA A: MERGE 3-VIAS (PLANILHA -> BANCO)
+            // Atualiza SOMENTE as linhas que realmente mudaram na planilha;
+            // preserva 100% os posts alterados dentro do Planner!
+            // -----------------------------------------------------------------
+            if ($gsUrl !== '') {
+                $csvUrl = converterUrlGoogleSheetsParaCsv($gsUrl);
+                if (!$csvUrl) {
+                    jsonResponse(['ok' => false, 'error' => 'Link do Google Sheets configurado é inválido.'], 200);
+                }
+
+                $conteudoCsv = baixarPlanilhaGoogleSheets($gsUrl, $csvUrl);
+                if (conteudoPareceHtml($conteudoCsv)) {
+                    jsonResponse([
+                        'ok' => false,
+                        'error' => 'A planilha do Google Sheets parece privada. Libere o compartilhamento para "Qualquer pessoa com o link (Leitor)".',
+                    ], 200);
+                }
+
+                $hashNovo = hash('sha256', trim($conteudoCsv));
+                $hashAnterior = (string) ($settings['gsheets_last_csv_hash'] ?? '');
+                $arquivoMudou = ($hashAnterior === '' || !hash_equals($hashAnterior, $hashNovo));
+
+                if (!$arquivoMudou && !$forcar) {
+                    // Se ainda não tínhamos o mapa por linha salvo (migração), cria agora a linha de base sem alterar nenhum post!
+                    if (empty($hashesAnteriores)) {
+                        $analiseBase = analisarConteudoCsv($pdo, $conteudoCsv, [
+                            'default_company_id' => $empPadrao,
+                            'default_year' => $anoPadrao,
+                            'upsert_existing' => true,
+                        ]);
+                        $mapaBase = csvMontarMapaHashes($analiseBase['rows']);
+                        salvarConfiguracoesSync($pdo, [
+                            'gsheets_row_hashes' => json_encode($mapaBase, JSON_UNESCAPED_UNICODE),
+                        ]);
+                    }
+                    $direcaoFinal = 'pull';
+                } else {
+                    $analise = analisarConteudoCsv($pdo, $conteudoCsv, [
+                        'default_company_id' => $empPadrao,
+                        'default_year' => $anoPadrao,
+                        'upsert_existing' => true,
+                    ]);
+
+                    $res = persistirLinhasNoBanco($pdo, $analise['rows'], (int) $usuario['id'], true, [
+                        'sync_deletes' => $syncDeletes,
+                        'company_scope_id' => $empPadrao,
+                        'total_errors' => (int) ($analise['errors'] ?? 0),
+                        'only_changed_in_source' => true,
+                        'prev_row_hashes' => $hashesAnteriores,
+                        'last_sync_iso' => $ultimaSyncIso,
+                    ]);
+
+                    $criados = $res['created'];
+                    $atualizados = $res['updated'];
+                    $removidos = $res['deleted'];
+                    $semAlteracao = $res['unchanged'];
+                    $preservadosLocais = $res['preserved_local'];
+                    $precisaPushRetorno = !empty($res['needs_ref_push']);
+                    $direcaoFinal = 'pull';
+
+                    salvarConfiguracoesSync($pdo, [
+                        'gsheets_last_csv_hash' => $hashNovo,
+                        'gsheets_row_hashes' => json_encode($res['row_hashes'] ?? [], JSON_UNESCAPED_UNICODE),
+                        'gsheets_last_sync' => date('d/m/Y H:i:s'),
+                        'gsheets_last_sync_iso' => date('Y-m-d H:i:s'),
+                    ]);
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // ETAPA B: PUSH DO MERGE (BANCO -> PLANILHA VIA WEBHOOK APPS SCRIPT)
+            // Envia se houve alteração local pendente, novos códigos gerados ou
+            // se o usuário clicou em sincronizar agora com webhook ativo.
+            // -----------------------------------------------------------------
+            if ($webhookUrl && ($pendingPush || $precisaPushRetorno || ($forcar && $criados === 0 && $atualizados === 0 && $removidos === 0))) {
+                $resPush = executarPushBancoParaSheets($pdo, $webhookUrl, $empPadrao, $gsUrl);
+                $pushed = $resPush['pushed'];
+                if ($criados === 0 && $atualizados === 0 && $removidos === 0) {
+                    $direcaoFinal = 'push';
+                }
+            }
+
+            $agoraFmt = date('d/m/Y H:i:s');
+            salvarConfiguracoesSync($pdo, ['gsheets_last_sync' => $agoraFmt]);
+
+            $houveMudanca = ($criados + $atualizados + $removidos) > 0;
+            jsonResponse([
+                'ok' => true,
+                'direction' => $direcaoFinal,
+                'changed' => $houveMudanca,
+                'created' => $criados,
+                'updated' => $atualizados,
+                'deleted' => $removidos,
+                'unchanged' => $semAlteracao,
+                'preserved_local' => $preservadosLocais,
+                'pushed' => $pushed,
+                'last_sync' => $agoraFmt,
+            ]);
+        } finally {
+            liberarTravaSync($lock);
+        }
+    }
+
+    jsonResponse(['ok' => false, 'error' => 'Ação inválida.'], 200);
 } catch (Throwable $e) {
-    jsonResponse(['ok' => false, 'error' => $e->getMessage()], 400);
-}
-
-// =========================================================================
-// FUNÇÕES AUXILIARES DE GOOGLE SHEETS
-// =========================================================================
-
-/**
- * Converte qualquer link comum do Google Sheets para o endpoint direto de exportação CSV.
- */
-function converterUrlGoogleSheetsParaCsv(string $url): ?string
-{
-    $url = trim($url);
-    // Caso o usuário já tenha colado o link "Publicar na Web" em formato CSV
-    if (preg_match('#^https://docs\.google\.com/spreadsheets/.+output=csv#i', $url)) {
-        return $url;
-    }
-
-    // Link padrão: https://docs.google.com/spreadsheets/d/{ID}/edit#gid={GID}
-    if (preg_match('#^https://docs\.google\.com/spreadsheets/d/([a-zA-Z0-9_-]+)#i', $url, $m)) {
-        $sheetId = $m[1];
-        $gid = '0';
-        if (preg_match('#[?&#]gid=(\d+)#', $url, $mg)) {
-            $gid = $mg[1];
-        }
-        return "https://docs.google.com/spreadsheets/d/{$sheetId}/export?format=csv&gid={$gid}";
-    }
-
-    return null;
+    jsonResponse(['ok' => false, 'error' => $e->getMessage()], 200);
 }
 
 /**
- * Baixa o CSV da planilha online usando cURL (com fallback para file_get_contents).
+ * Lock não-bloqueante em arquivo para evitar concorrência quando o usuário abre várias abas do Planner.
  */
-function baixarConteudoRemoto(string $url): string
+function adquirirTravaSync()
 {
-    if (function_exists('curl_init')) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 5,
-            CURLOPT_TIMEOUT => 20,
-            CURLOPT_USERAGENT => 'PlannerPHP/2.0',
-            // Em alguns WAMPs locais sem CA bundle configurado, evita falha SSL local
-            CURLOPT_SSL_VERIFYPEER => false,
-        ]);
-        $resp = curl_exec($ch);
-        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-
-        if ($resp === false || $httpCode >= 400) {
-            throw new RuntimeException('Não foi possível acessar o Google Sheets (HTTP ' . $httpCode . ($err ? ": {$err}" : '') . '). Verifique se a planilha está liberada para leitura por link.');
-        }
-        return (string) $resp;
+    $arquivo = DATA_PATH . DIRECTORY_SEPARATOR . 'gsheets_sync.lock';
+    $fp = @fopen($arquivo, 'c+');
+    if (!$fp) {
+        return null;
     }
-
-    $ctx = stream_context_create([
-        'http' => ['timeout' => 20, 'follow_location' => 1, 'header' => "User-Agent: PlannerPHP/2.0\r\n"],
-        'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
-    ]);
-    $resp = @file_get_contents($url, false, $ctx);
-    if ($resp === false) {
-        throw new RuntimeException('Não foi possível baixar a planilha online. Verifique sua conexão de internet e permissões de compartilhamento.');
+    if (!@flock($fp, LOCK_EX | LOCK_NB)) {
+        fclose($fp);
+        return null;
     }
-    return $resp;
+    return $fp;
 }
 
-function enviarJsonWebhook(string $url, array $payload): void
+function liberarTravaSync($fp): void
 {
-    $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    if (function_exists('curl_init')) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => $json,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_TIMEOUT => 25,
-            CURLOPT_SSL_VERIFYPEER => false,
-        ]);
-        $resp = curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-
-        if ($resp === false || $code >= 400) {
-            throw new RuntimeException('Falha ao enviar para o Apps Script (HTTP ' . $code . ($err ? ": {$err}" : '') . ').');
-        }
-        return;
-    }
-
-    throw new RuntimeException('Extensão cURL do PHP não está ativa no WAMP para enviar requisições POST.');
-}
-
-function salvarConfiguracoesSync(PDO $pdo, array $itens): void
-{
-    $agora = date('Y-m-d H:i:s');
-    $stmtCheck = $pdo->prepare('SELECT COUNT(*) FROM system_settings WHERE setting_key = ?');
-    $stmtUpd = $pdo->prepare('UPDATE system_settings SET setting_value = ?, updated_at = ? WHERE setting_key = ?');
-    $stmtIns = $pdo->prepare('INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)');
-
-    foreach ($itens as $k => $v) {
-        $stmtCheck->execute([$k]);
-        if ((int) $stmtCheck->fetchColumn() > 0) {
-            $stmtUpd->execute([$v, $agora, $k]);
-        } else {
-            $stmtIns->execute([$k, $v, $agora]);
-        }
+    if (is_resource($fp)) {
+        @flock($fp, LOCK_UN);
+        @fclose($fp);
     }
 }

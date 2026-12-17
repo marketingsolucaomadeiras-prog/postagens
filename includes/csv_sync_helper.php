@@ -43,29 +43,32 @@ function csvMapearColunas(array $cabecalho): array
 
     foreach ($cabecalho as $idx => $h) {
         $n = csvNormalizarTexto((string) $h);
-        if ($mapa['external_ref'] === null && (strpos($n, 'codigo') !== false || strpos($n, 'chave') !== false || strpos($n, 'ref') !== false || $n === 'externalid')) {
+        if ($n === '') {
+            continue;
+        }
+        if ($mapa['external_ref'] === null && (strpos($n, 'codigo') !== false || strpos($n, 'chave') !== false || strpos($n, 'ref') !== false || $n === 'externalid' || $n === 'cod')) {
             $mapa['external_ref'] = $idx;
         } elseif ($mapa['id'] === null && $n === 'id') {
             $mapa['id'] = $idx;
-        } elseif ($mapa['title'] === null && (strpos($n, 'titulo') !== false || strpos($n, 'tema') !== false || $n === 'post')) {
+        } elseif ($mapa['title'] === null && (strpos($n, 'titulo') !== false || strpos($n, 'tema') !== false || $n === 'post' || $n === 'title' || strpos($n, 'pauta') !== false || strpos($n, 'assunto') !== false || $n === 'postagem')) {
             $mapa['title'] = $idx;
-        } elseif ($mapa['company'] === null && (strpos($n, 'empresa') !== false || strpos($n, 'cliente') !== false || strpos($n, 'marca') !== false)) {
+        } elseif ($mapa['company'] === null && (strpos($n, 'empresa') !== false || strpos($n, 'cliente') !== false || strpos($n, 'marca') !== false || $n === 'company' || $n === 'conta' || $n === 'perfil')) {
             $mapa['company'] = $idx;
-        } elseif ($mapa['type'] === null && (strpos($n, 'tipo') !== false || strpos($n, 'formato') !== false)) {
+        } elseif ($mapa['type'] === null && (strpos($n, 'tipo') !== false || strpos($n, 'formato') !== false || $n === 'type' || $n === 'format')) {
             $mapa['type'] = $idx;
         } elseif ($mapa['datetime'] === null && (strpos($n, 'datahora') !== false || strpos($n, 'dataehora') !== false || strpos($n, 'agendamento') !== false)) {
             $mapa['datetime'] = $idx;
         } elseif ($mapa['month'] === null && ($n === 'mes' || $n === 'month')) {
             $mapa['month'] = $idx;
-        } elseif ($mapa['date'] === null && (strpos($n, 'data') !== false || $n === 'dia')) {
+        } elseif ($mapa['date'] === null && (strpos($n, 'data') !== false || $n === 'dia' || $n === 'date')) {
             $mapa['date'] = $idx;
-        } elseif ($mapa['time'] === null && (strpos($n, 'hora') !== false || strpos($n, 'horario') !== false)) {
+        } elseif ($mapa['time'] === null && (strpos($n, 'hora') !== false || strpos($n, 'horario') !== false || $n === 'time')) {
             $mapa['time'] = $idx;
-        } elseif ($mapa['campaign'] === null && strpos($n, 'campanha') !== false) {
+        } elseif ($mapa['campaign'] === null && (strpos($n, 'campanha') !== false || strpos($n, 'campaign') !== false)) {
             $mapa['campaign'] = $idx;
-        } elseif ($mapa['status'] === null && ($n === 'status' || $n === 'estado' || $n === 'categoria')) {
+        } elseif ($mapa['status'] === null && ($n === 'status' || $n === 'estado' || $n === 'categoria' || $n === 'situacao')) {
             $mapa['status'] = $idx;
-        } elseif ($mapa['copy'] === null && ($n === 'copy' || strpos($n, 'legenda') !== false || strpos($n, 'texto') !== false)) {
+        } elseif ($mapa['copy'] === null && ($n === 'copy' || strpos($n, 'legenda') !== false || strpos($n, 'texto') !== false || strpos($n, 'caption') !== false || strpos($n, 'descricao') !== false)) {
             $mapa['copy'] = $idx;
         }
     }
@@ -217,24 +220,60 @@ function analisarConteudoCsv(PDO $pdo, string $conteudoBruto, array $opcoes = []
         $conteudoBruto = mb_convert_encoding($conteudoBruto, 'UTF-8', 'Windows-1252, ISO-8859-1');
     }
 
-    $fimPrimeira = strpos($conteudoBruto, "\n");
-    $primeiraLinha = $fimPrimeira !== false ? substr($conteudoBruto, 0, $fimPrimeira) : $conteudoBruto;
-    $delimitador = substr_count($primeiraLinha, ';') >= substr_count($primeiraLinha, ',') ? ';' : ',';
+    // Detecta delimitador analisando as primeiras linhas não vazias (evita erro se houver linha de título no topo)
+    $amostraLinhas = preg_split('/\r\n|\r|\n/', $conteudoBruto, 15) ?: [];
+    $delimitador = ',';
+    $maiorPontuacao = -1;
+    foreach ($amostraLinhas as $amostra) {
+        if (trim($amostra) === '') {
+            continue;
+        }
+        $qtdPontoVirgula = substr_count($amostra, ';');
+        $qtdVirgula = substr_count($amostra, ',');
+        $melhorLinha = max($qtdPontoVirgula, $qtdVirgula);
+        if ($melhorLinha > $maiorPontuacao) {
+            $maiorPontuacao = $melhorLinha;
+            $delimitador = $qtdPontoVirgula > $qtdVirgula ? ';' : ',';
+        }
+    }
 
     $tmp = fopen('php://temp', 'r+');
     fwrite($tmp, $conteudoBruto);
     rewind($tmp);
 
-    $cabecalho = fgetcsv($tmp, 0, $delimitador);
-    if (!$cabecalho || count($cabecalho) < 1) {
-        fclose($tmp);
-        throw new RuntimeException('Não foi possível ler o cabeçalho da planilha CSV.');
+    // Procura o cabeçalho nas primeiras 10 linhas não vazias (tolera banners/linhas em branco no Google Sheets)
+    $cabecalho = null;
+    $mapaColunas = null;
+    $primeiroCabecalhoLido = null;
+    $numLinha = 0;
+    $tentativas = 0;
+
+    while ($tentativas < 10 && ($linhaCand = fgetcsv($tmp, 0, $delimitador)) !== false) {
+        $numLinha++;
+        if (trim(implode('', $linhaCand)) === '') {
+            continue;
+        }
+        $tentativas++;
+        if ($primeiroCabecalhoLido === null) {
+            $primeiroCabecalhoLido = $linhaCand;
+        }
+        $mapaCand = csvMapearColunas($linhaCand);
+        if ($mapaCand['title'] !== null) {
+            $cabecalho = $linhaCand;
+            $mapaColunas = $mapaCand;
+            break;
+        }
     }
 
-    $mapaColunas = csvMapearColunas($cabecalho);
-    if ($mapaColunas['title'] === null) {
+    if (!$cabecalho || !$mapaColunas || $mapaColunas['title'] === null) {
         fclose($tmp);
-        throw new RuntimeException('Coluna "Titulo" (ou "Tema") não encontrada no cabeçalho. Confira o modelo da planilha.');
+        $encontradas = $primeiroCabecalhoLido
+            ? implode(', ', array_slice(array_filter(array_map('trim', $primeiroCabecalhoLido), fn($v) => $v !== ''), 0, 8))
+            : 'nenhuma';
+        throw new RuntimeException(
+            'Coluna "Titulo" (ou "Tema") não encontrada no cabeçalho da planilha. ' .
+            'Colunas lidas: [' . $encontradas . ']. Confira o modelo abaixo.'
+        );
     }
 
     // Mapa das empresas cadastradas
@@ -266,7 +305,6 @@ function analisarConteudoCsv(PDO $pdo, string $conteudoBruto, array $opcoes = []
     }
 
     $linhas = [];
-    $numLinha = 1;
     while (($celulas = fgetcsv($tmp, 0, $delimitador)) !== false) {
         $numLinha++;
         if (trim(implode('', $celulas)) === '') {
@@ -373,9 +411,77 @@ function analisarConteudoCsv(PDO $pdo, string $conteudoBruto, array $opcoes = []
 }
 
 /**
- * Grava as linhas analisadas no banco de dados (inserindo novas e opcionalmente atualizando existentes).
+ * Calcula um hash estável dos campos de uma linha de planilha para detectar
+ * exatamente QUAIS linhas foram modificadas no Google Sheets (sync 3-vias).
  */
-function persistirLinhasNoBanco(PDO $pdo, array $linhas, int $usuarioId, bool $permitirUpdate = true): array
+function csvCalcularHashLinha(int $companyId, string $title, string $copy, string $postType, ?string $scheduledAt, string $campaign, string $status): string
+{
+    $ag = !empty($scheduledAt) ? substr((string) $scheduledAt, 0, 16) : '';
+    $cp = str_replace(["\r\n", "\r"], "\n", $copy);
+    $payload = implode("\x1F", [
+        (string) $companyId,
+        trim($title),
+        $cp,
+        $postType,
+        $ag,
+        trim($campaign),
+        $status,
+    ]);
+    return hash('sha256', $payload);
+}
+
+/**
+ * Chave única estável de uma linha na planilha (prioriza Codigo/external_ref, depois ID do post).
+ */
+function csvChaveLinha(string $externalRef, int $postId, int $companyId, string $title, ?string $scheduledAt): string
+{
+    $ref = mb_strtolower(trim($externalRef), 'UTF-8');
+    if ($ref !== '') {
+        return 'ref:' . $ref;
+    }
+    if ($postId > 0) {
+        return 'id:' . $postId;
+    }
+    $dataChave = !empty($scheduledAt) ? substr((string) $scheduledAt, 0, 10) : '';
+    return 'sig:' . $companyId . '|' . csvNormalizarTexto($title) . '|' . $dataChave;
+}
+
+/**
+ * Gera o mapa de hashes (chave => hash) das linhas analisadas de uma planilha sem alterar o banco.
+ */
+function csvMontarMapaHashes(array $linhas): array
+{
+    $mapa = [];
+    foreach ($linhas as $row) {
+        if (!empty($row['error'])) {
+            continue;
+        }
+        $cid = (int) ($row['company_id'] ?? 0);
+        $titulo = trim((string) ($row['title'] ?? ''));
+        if ($cid <= 0 || $titulo === '') {
+            continue;
+        }
+        $copy = str_replace(["\r\n", "\r"], "\n", (string) ($row['copy'] ?? ''));
+        $tipo = ($row['post_type'] ?? 'estatico') === 'carrossel' ? 'carrossel' : 'estatico';
+        $agendado = !empty($row['scheduled_at']) ? (string) $row['scheduled_at'] : null;
+        $campanha = trim((string) ($row['campaign'] ?? ''));
+        $extRef = trim((string) ($row['external_ref'] ?? ''));
+        $status = (string) ($row['status'] ?? 'idealizacao');
+        $matchId = (int) ($row['match_post_id'] ?? 0);
+
+        $chave = csvChaveLinha($extRef, $matchId, $cid, $titulo, $agendado);
+        $mapa[$chave] = csvCalcularHashLinha($cid, $titulo, $copy, $tipo, $agendado, $campanha, $status);
+    }
+    return $mapa;
+}
+
+/**
+ * Grava as linhas analisadas no banco de dados com suporte a sincronização 3-vias por linha:
+ * - Quando only_changed_in_source=true (auto_sync), compara cada linha da planilha contra o snapshot
+ *   anterior (prev_row_hashes). Se aquela linha NÃO mudou na planilha, preserva 100% qualquer edição
+ *   feita localmente no Planner (impedindo que editar o Post B na planilha sobrescreva o Post A editado no sistema).
+ */
+function persistirLinhasNoBanco(PDO $pdo, array $linhas, int $usuarioId, bool $permitirUpdate = true, array $opcoes = []): array
 {
     $statusPermitidos = ['idealizacao', 'aguardando_aprovacao', 'ajustes', 'aprovado', 'a_agendar', 'agendado', 'planejado', 'publicado'];
     $empresas = getAllCompanies();
@@ -384,9 +490,28 @@ function persistirLinhasNoBanco(PDO $pdo, array $linhas, int $usuarioId, bool $p
         $empresasPorId[(int) $c['id']] = true;
     }
 
+    $espelharExclusoes = !empty($opcoes['sync_deletes']);
+    $escopoEmpresaId = (int) ($opcoes['company_scope_id'] ?? 0);
+    $totalErrosOrigem = (int) ($opcoes['total_errors'] ?? 0);
+    $somenteAlteradasNaOrigem = !empty($opcoes['only_changed_in_source']);
+    $hashesAnteriores = is_array($opcoes['prev_row_hashes'] ?? null) ? $opcoes['prev_row_hashes'] : [];
+    $ultimaSyncIso = trim((string) ($opcoes['last_sync_iso'] ?? ''));
+
+    // Carrega snapshot atual dos posts para fazer diff real e evitar atualizações falsas/loops
+    $postsAtuais = [];
+    foreach ($pdo->query('SELECT id, company_id, title, copy, post_type, scheduled_at, campaign, status, external_ref, updated_at FROM posts')->fetchAll() as $p) {
+        $postsAtuais[(int) $p['id']] = $p;
+    }
+
     $criados = 0;
     $atualizados = 0;
+    $semAlteracao = 0;
+    $preservadosLocais = 0;
     $ignorados = 0;
+    $removidos = 0;
+    $precisaDevolverCodigo = false;
+    $idsPresentes = [];
+    $novosRowHashes = [];
     $agora = date('Y-m-d H:i:s');
 
     $pdo->beginTransaction();
@@ -400,6 +525,8 @@ function persistirLinhasNoBanco(PDO $pdo, array $linhas, int $usuarioId, bool $p
                 :status, :copy_status, :image_status, :external_ref, :created_by, :updated_by
             )
         ');
+
+        $stmtSetRef = $pdo->prepare('UPDATE posts SET external_ref = ? WHERE id = ?');
 
         $stmtUpdate = $pdo->prepare('
             UPDATE posts
@@ -439,22 +566,62 @@ function persistirLinhasNoBanco(PDO $pdo, array $linhas, int $usuarioId, bool $p
                 : (trim($copy) === '' ? 'idealizacao' : 'aguardando_aprovacao');
 
             $matchId = $permitirUpdate ? (int) ($row['match_post_id'] ?? 0) : 0;
+            $hashLinhaOrigem = csvCalcularHashLinha($cid, $titulo, $copy, $tipo, $agendado, $campanha, $status);
 
-            if ($matchId > 0) {
-                $stmtUpdate->execute([
-                    'company_id' => $cid,
-                    'title' => $titulo,
-                    'copy' => $copy,
-                    'post_type' => $tipo,
-                    'scheduled_at' => $agendado,
-                    'campaign' => $campanha,
-                    'status' => $status,
-                    'external_ref' => $extRef,
-                    'updated_by' => $usuarioId,
-                    'updated_at' => $agora,
-                    'id' => $matchId,
-                ]);
-                $atualizados++;
+            if ($matchId > 0 && isset($postsAtuais[$matchId])) {
+                $idsPresentes[$matchId] = true;
+                $atual = $postsAtuais[$matchId];
+
+                $extRefAtual = trim((string) ($atual['external_ref'] ?? ''));
+                $chaveLinha = csvChaveLinha($extRef !== '' ? $extRef : $extRefAtual, $matchId, $cid, $titulo, $agendado);
+                $novosRowHashes[$chaveLinha] = $hashLinhaOrigem;
+
+                // PROTEÇÃO 3-VIAS: se estamos no auto_sync e ESTA linha NÃO mudou na planilha desde a última sync,
+                // não sobrescreve edições feitas localmente dentro do Planner!
+                if ($somenteAlteradasNaOrigem) {
+                    if (isset($hashesAnteriores[$chaveLinha]) && hash_equals($hashesAnteriores[$chaveLinha], $hashLinhaOrigem)) {
+                        $preservadosLocais++;
+                        continue;
+                    }
+                    // Fallback seguro para a 1ª execução antes do mapa de hashes existir:
+                    // se o post foi editado no Planner depois da última sync, não sobrescreve.
+                    if (empty($hashesAnteriores) && $ultimaSyncIso !== '' && !empty($atual['updated_at']) && (string) $atual['updated_at'] > $ultimaSyncIso) {
+                        $preservadosLocais++;
+                        continue;
+                    }
+                }
+
+                $agendadoAtual = !empty($atual['scheduled_at']) ? substr((string) $atual['scheduled_at'], 0, 16) : '';
+                $agendadoNovo = !empty($agendado) ? substr((string) $agendado, 0, 16) : '';
+                $copyAtual = str_replace(["\r\n", "\r"], "\n", (string) ($atual['copy'] ?? ''));
+
+                $mudou = ((int) $atual['company_id'] !== $cid)
+                    || (trim((string) $atual['title']) !== $titulo)
+                    || ($copyAtual !== $copy)
+                    || ((string) $atual['post_type'] !== $tipo)
+                    || ($agendadoAtual !== $agendadoNovo)
+                    || (trim((string) ($atual['campaign'] ?? '')) !== $campanha)
+                    || ((string) $atual['status'] !== $status)
+                    || ($extRef !== '' && $extRefAtual !== $extRef);
+
+                if ($mudou) {
+                    $stmtUpdate->execute([
+                        'company_id' => $cid,
+                        'title' => $titulo,
+                        'copy' => $copy,
+                        'post_type' => $tipo,
+                        'scheduled_at' => $agendado,
+                        'campaign' => $campanha,
+                        'status' => $status,
+                        'external_ref' => $extRef,
+                        'updated_by' => $usuarioId,
+                        'updated_at' => $agora,
+                        'id' => $matchId,
+                    ]);
+                    $atualizados++;
+                } else {
+                    $semAlteracao++;
+                }
             } else {
                 $jaAprovado = in_array($status, ['aprovado', 'a_agendar', 'agendado', 'planejado', 'publicado'], true);
                 $stmtInsert->execute([
@@ -471,12 +638,52 @@ function persistirLinhasNoBanco(PDO $pdo, array $linhas, int $usuarioId, bool $p
                     'created_by' => $usuarioId,
                     'updated_by' => $usuarioId,
                 ]);
+                $novoId = (int) $pdo->lastInsertId();
+                $refFinal = $extRef;
+                if ($extRef === '' && $novoId > 0) {
+                    $refFinal = 'PLN-' . $novoId;
+                    $stmtSetRef->execute([$refFinal, $novoId]);
+                    $precisaDevolverCodigo = true;
+                }
+                if ($novoId > 0) {
+                    $idsPresentes[$novoId] = true;
+                    $chaveNova = csvChaveLinha($refFinal, $novoId, $cid, $titulo, $agendado);
+                    $novosRowHashes[$chaveNova] = $hashLinhaOrigem;
+                }
                 $criados++;
             }
         }
 
+        // Espelhamento seguro de exclusões: só remove posts que já estavam vinculados (external_ref preenchido),
+        // desde que a planilha tenha pelo menos 1 linha válida e 0 erros de leitura (protege contra CSV vazio/quebrado).
+        if ($espelharExclusoes && $totalErrosOrigem === 0 && count($idsPresentes) > 0) {
+            $stmtDel = $pdo->prepare('DELETE FROM posts WHERE id = ?');
+            foreach ($postsAtuais as $pid => $pAtual) {
+                if (isset($idsPresentes[$pid])) {
+                    continue;
+                }
+                if ($escopoEmpresaId > 0 && (int) $pAtual['company_id'] !== $escopoEmpresaId) {
+                    continue;
+                }
+                if (trim((string) ($pAtual['external_ref'] ?? '')) === '') {
+                    continue;
+                }
+                $stmtDel->execute([$pid]);
+                $removidos++;
+            }
+        }
+
         $pdo->commit();
-        return ['created' => $criados, 'updated' => $atualizados, 'skipped' => $ignorados];
+        return [
+            'created' => $criados,
+            'updated' => $atualizados,
+            'unchanged' => $semAlteracao,
+            'preserved_local' => $preservadosLocais,
+            'deleted' => $removidos,
+            'skipped' => $ignorados,
+            'needs_ref_push' => $precisaDevolverCodigo,
+            'row_hashes' => $novosRowHashes,
+        ];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();

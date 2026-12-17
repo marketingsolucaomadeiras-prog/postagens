@@ -129,12 +129,12 @@ function verifyCsrf(?string $token): bool
 }
 
 /**
- * Permissão: somente o perfil Social Media cria, edita e importa postagens.
+ * Permissão: Social Media (e Admin com controle completo) podem criar, editar, duplicar e excluir posts.
  */
 function canCreatePosts(?array $usuario = null): bool
 {
     $usuario = $usuario ?? currentUser();
-    return $usuario && $usuario['role'] === 'social_media';
+    return $usuario && in_array($usuario['role'], ['social_media', 'admin'], true);
 }
 
 /**

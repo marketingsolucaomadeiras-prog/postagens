@@ -367,7 +367,7 @@ require_once __DIR__ . '/includes/header.php';
     <!-- Aviso sutil + seletor de ano -->
     <div class="flex flex-wrap items-center justify-between gap-3">
         <p class="border-l-2 border-[#D92B2B] pl-3 text-xs texto-sec sm:text-sm">
-            <?= e(!empty($systemSettings['approval_notice']) ? $systemSettings['approval_notice'] : 'Visão consolidada da semana, aprovações e datas comemorativas das 4 empresas.') ?>
+            <?= e(!empty($systemSettings['approval_notice']) ? $systemSettings['approval_notice'] : 'Visão consolidada da semana, aprovações e datas comemorativas das empresas.') ?>
         </p>
         <form method="GET" class="flex items-center gap-2">
             <?php foreach ($estadoAtualUrl as $k => $v): ?>
@@ -780,22 +780,41 @@ require_once __DIR__ . '/includes/header.php';
                             </div>
                         </div>
 
-                        <div onclick="event.stopPropagation()" class="flex items-center justify-between gap-2 border-t borda-fina sup-base px-4 py-2.5 text-[11px]">
-                            <button type="button"
-                                    data-copy="<?= e((string) $post['copy']) ?>"
-                                    onclick="App.copyExact(this.dataset.copy)"
-                                    class="inline-flex items-center gap-1.5 font-semibold uppercase tracking-[0.06em] underline underline-offset-4 hover:text-[#D92B2B]">
-                                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="9" width="13" height="13"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
-                                <span>Copiar Copy</span>
-                            </button>
-                            <?php if ($qtdImgs > 0): ?>
-                                <a href="<?= e(BASE_URL) ?>/download.php?<?= $qtdImgs === 1 ? 'image_id=' . (int) $primeiraImg['id'] : 'post_id=' . (int) $post['id'] . '&all=1' ?>"
-                                   class="inline-flex items-center gap-1 font-semibold uppercase tracking-[0.06em] texto-sec hover:texto-principal">
-                                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
-                                    <span><?= $qtdImgs > 1 ? "{$qtdImgs} .zip" : 'Baixar' ?></span>
-                                </a>
-                            <?php else: ?>
-                                <span class="texto-suave">Sem mídia</span>
+                        <div onclick="event.stopPropagation()" class="flex flex-wrap items-center justify-between gap-2 border-t borda-fina sup-base px-4 py-2.5 text-[11px]">
+                            <div class="flex items-center gap-3">
+                                <button type="button"
+                                        data-copy="<?= e((string) $post['copy']) ?>"
+                                        onclick="App.copyExact(this.dataset.copy)"
+                                        class="inline-flex items-center gap-1 font-semibold uppercase tracking-[0.06em] underline underline-offset-4 hover:text-[#D92B2B]">
+                                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="9" width="13" height="13"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
+                                    <span>Copy</span>
+                                </button>
+                                <?php if ($qtdImgs > 0): ?>
+                                    <a href="<?= e(BASE_URL) ?>/download.php?<?= $qtdImgs === 1 ? 'image_id=' . (int) $primeiraImg['id'] : 'post_id=' . (int) $post['id'] . '&all=1' ?>"
+                                       class="inline-flex items-center gap-1 font-semibold uppercase tracking-[0.06em] texto-sec hover:texto-principal">
+                                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
+                                        <span><?= $qtdImgs > 1 ? "{$qtdImgs} .zip" : 'Baixar' ?></span>
+                                    </a>
+                                <?php endif; ?>
+                            </div>
+
+                            <?php if (canCreatePosts($currentUser)): ?>
+                                <div class="flex items-center gap-1">
+                                    <button type="button" title="Editar post" onclick="PostModal.openById(<?= (int) $post['id'] ?>)"
+                                            class="p-1 texto-suave hover:texto-principal">
+                                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                                    </button>
+                                    <button type="button" title="Duplicar post" onclick="PostModal.duplicateById(<?= (int) $post['id'] ?>)"
+                                            class="p-1 texto-suave hover:texto-principal">
+                                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="8" y="8" width="12" height="12"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>
+                                    </button>
+                                    <button type="button" title="Excluir post"
+                                            data-title="<?= e($post['title']) ?>"
+                                            onclick="PostModal.deleteById(<?= (int) $post['id'] ?>, this.dataset.title)"
+                                            class="p-1 texto-suave hover:text-[#D92B2B]">
+                                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+                                    </button>
+                                </div>
                             <?php endif; ?>
                         </div>
                     </article>

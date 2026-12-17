@@ -7,6 +7,7 @@
 
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/google_sheets_lib.php';
 
 $usuario = requireAuth(true);
 $pdo = getDB();
@@ -186,7 +187,7 @@ if (!verifyCsrf($csrf)) {
 if (!canCreatePosts($usuario)) {
     jsonResponse([
         'ok' => false,
-        'error' => 'Apenas o perfil Social Media pode criar, editar ou excluir postagens.',
+        'error' => 'Apenas Social Media ou Administrador podem criar, editar ou excluir postagens.',
     ], 403);
 }
 
@@ -234,11 +235,117 @@ try {
             WHERE id = ?
         ')->execute([$titulo, $tipoPost, $agendadoEm, $campanha, $usuario['id'], date('Y-m-d H:i:s'), $postId]);
 
+        marcarSyncSheetsPendente($pdo);
+
         jsonResponse([
             'ok' => true,
             'message' => 'Linha atualizada!',
             'post' => buscarPostCompletoPorId($pdo, $postId),
         ]);
+    }
+
+    // ---------------------------------------------------------------------
+    // DUPLICAÇÃO DE POSTAGEM (CRIA CÓPIA EM IDEALIZAÇÃO)
+    // ---------------------------------------------------------------------
+    if ($acao === 'duplicate') {
+        $postId = (int) ($_POST['id'] ?? 0);
+        $stmt = $pdo->prepare('SELECT * FROM posts WHERE id = ?');
+        $stmt->execute([$postId]);
+        $orig = $stmt->fetch();
+        if (!$orig) {
+            jsonResponse(['ok' => false, 'error' => 'Postagem original não encontrada.'], 404);
+        }
+
+        $pdo->beginTransaction();
+        $stmtIns = $pdo->prepare('
+            INSERT INTO posts (
+                company_id, title, copy, post_type, scheduled_at, campaign,
+                status, copy_status, image_status, created_by, updated_by
+            ) VALUES (
+                :company_id, :title, :copy, :post_type, :scheduled_at, :campaign,
+                :status, :copy_status, :image_status, :created_by, :updated_by
+            )
+        ');
+        $stmtIns->execute([
+            'company_id' => (int) $orig['company_id'],
+            'title' => $orig['title'] . ' (Cópia)',
+            'copy' => (string) ($orig['copy'] ?? ''),
+            'post_type' => $orig['post_type'],
+            'scheduled_at' => $orig['scheduled_at'],
+            'campaign' => (string) ($orig['campaign'] ?? ''),
+            'status' => 'idealizacao',
+            'copy_status' => 'pendente',
+            'image_status' => 'pendente',
+            'created_by' => $usuario['id'],
+            'updated_by' => $usuario['id'],
+        ]);
+        $novoId = (int) $pdo->lastInsertId();
+
+        // Copia referências de imagens (clonando arquivos personalizados para independência)
+        $stmtImgs = $pdo->prepare('SELECT * FROM post_images WHERE post_id = ? ORDER BY sort_order ASC, id ASC');
+        $stmtImgs->execute([$postId]);
+        $stmtInsImg = $pdo->prepare('
+            INSERT INTO post_images (post_id, file_path, original_name, sort_order)
+            VALUES (?, ?, ?, ?)
+        ');
+        foreach ($stmtImgs->fetchAll() as $img) {
+            $rel = (string) $img['file_path'];
+            $novoRel = $rel;
+            if (strpos(basename($rel), 'sample_') !== 0) {
+                $absOrig = BASE_PATH . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
+                if (is_file($absOrig)) {
+                    $ext = pathinfo($absOrig, PATHINFO_EXTENSION) ?: 'png';
+                    $nomeCopia = 'post_' . $novoId . '_' . date('Ymd_His') . '_' . bin2hex(random_bytes(3)) . '.' . $ext;
+                    $absDest = POST_UPLOAD_PATH . DIRECTORY_SEPARATOR . $nomeCopia;
+                    if (@copy($absOrig, $absDest)) {
+                        $novoRel = 'uploads/posts/' . $nomeCopia;
+                    }
+                }
+            }
+            $stmtInsImg->execute([$novoId, $novoRel, $img['original_name'], (int) $img['sort_order']]);
+        }
+
+        $pdo->prepare('UPDATE posts SET external_ref = ? WHERE id = ?')->execute(['PLN-' . $novoId, $novoId]);
+        $pdo->commit();
+        marcarSyncSheetsPendente($pdo);
+        jsonResponse([
+            'ok' => true,
+            'message' => 'Postagem duplicada com sucesso!',
+            'post' => buscarPostCompletoPorId($pdo, $novoId),
+        ], 201);
+    }
+
+    // ---------------------------------------------------------------------
+    // EXCLUSÃO EM LOTE (VISÃO LISTA)
+    // ---------------------------------------------------------------------
+    if ($acao === 'bulk_delete') {
+        $idsBrutos = $_POST['ids'] ?? '';
+        $ids = is_array($idsBrutos)
+            ? array_values(array_filter(array_map('intval', $idsBrutos)))
+            : array_values(array_filter(array_map('intval', explode(',', (string) $idsBrutos))));
+
+        if (empty($ids)) {
+            jsonResponse(['ok' => false, 'error' => 'Selecione pelo menos uma postagem para excluir.'], 400);
+        }
+
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $stmtImgs = $pdo->prepare("SELECT file_path FROM post_images WHERE post_id IN ($placeholders)");
+        $stmtImgs->execute($ids);
+        foreach ($stmtImgs->fetchAll() as $img) {
+            $rel = (string) $img['file_path'];
+            if (strpos(basename($rel), 'sample_') !== 0) {
+                $abs = BASE_PATH . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
+                if (is_file($abs)) {
+                    @unlink($abs);
+                }
+            }
+        }
+
+        $stmtDel = $pdo->prepare("DELETE FROM posts WHERE id IN ($placeholders)");
+        $stmtDel->execute($ids);
+        $removidos = $stmtDel->rowCount();
+        marcarSyncSheetsPendente($pdo);
+        jsonResponse(['ok' => true, 'deleted' => $removidos, 'message' => "{$removidos} postagem(ns) excluída(s) com sucesso."]);
     }
 
     // ---------------------------------------------------------------------
@@ -264,6 +371,7 @@ try {
         }
 
         $pdo->prepare('DELETE FROM posts WHERE id = ?')->execute([$postId]);
+        marcarSyncSheetsPendente($pdo);
         jsonResponse(['ok' => true, 'message' => 'Postagem removida com sucesso.']);
     }
 
@@ -387,7 +495,9 @@ try {
             ]);
         }
 
+        $pdo->prepare('UPDATE posts SET external_ref = ? WHERE id = ?')->execute(['PLN-' . $postId, $postId]);
         $pdo->commit();
+        marcarSyncSheetsPendente($pdo);
 
         $criado = buscarPostCompletoPorId($pdo, $postId);
         jsonResponse([
@@ -552,6 +662,7 @@ try {
         }
 
         $pdo->commit();
+        marcarSyncSheetsPendente($pdo);
 
         $atualizado = buscarPostCompletoPorId($pdo, $postId);
         jsonResponse([
